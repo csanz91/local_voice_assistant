@@ -8,6 +8,7 @@ firmware/main/secrets.zig
 # Firmware dependencies/build/compiler cache
 firmware/build/
 firmware/build.*/
+firmware/build-native/
 firmware/managed_components/
 firmware/include/bindings.h
 firmware/.zig-cache/

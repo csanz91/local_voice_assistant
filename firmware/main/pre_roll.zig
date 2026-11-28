@@ -7,6 +7,7 @@
 const std = @import("std");
 const c = @import("csdk.zig");
 const core = @import("core/pre_roll_core.zig");
+const backlog = @import("core/backlog_core.zig");
 
 const log = std.log.scoped(.pre_roll);
 
@@ -21,6 +22,9 @@ var write_idx: usize = 0;
 var filled: usize = 0;
 var total_written: u64 = 0;
 var wake_mark: ?u64 = null;
+// Low 32 bits of total_written, for the gpt_live backlog reader on the capture
+// task (Xtensa has no 64-bit atomics). Release after the samples are written.
+var published = std.atomic.Value(u32).init(0);
 
 /// The ring is always full (the wake task feeds it from boot), so the SEND
 /// window is anchored to the wake mark: this much audio before the wake word,
@@ -47,6 +51,7 @@ pub fn reset() void {
     filled = 0;
     total_written = 0;
     wake_mark = null;
+    published.store(0, .release);
 }
 
 pub fn feed(samples: []const i16) void {
@@ -58,6 +63,7 @@ pub fn feed(samples: []const i16) void {
         if (filled < SAMPLE_CAPACITY) filled += 1;
     }
     total_written += n;
+    published.store(@truncate(total_written), .release);
 }
 
 /// Called by the wake task at the detection instant.
@@ -67,6 +73,39 @@ pub fn markWake() void {
 
 fn windowSamples() usize {
     return core.windowSamples(wake_mark orelse 0, total_written, filled);
+}
+
+/// gpt_live backlog reader over the ring, used by mic_src on the capture
+/// task while the wake task keeps writing. Opened on the session task at the
+/// handoff, after the wake mark is set and before mic_src publishes the mode.
+pub const Cursor = struct {
+    pos: usize,
+    abs_lo: u32,
+
+    pub fn unread(self: Cursor) ?usize {
+        return backlog.unread(published.load(.acquire), self.abs_lo, SAMPLE_CAPACITY);
+    }
+
+    /// Copy `out.len` unread samples (the caller checked unread()).
+    pub fn read(self: *Cursor, out: []i16) void {
+        const buf = ring orelse {
+            @memset(out, 0);
+            return;
+        };
+        const first = @min(out.len, SAMPLE_CAPACITY - self.pos);
+        @memcpy(out[0..first], buf[self.pos .. self.pos + first]);
+        @memcpy(out[first..], buf[0 .. out.len - first]);
+        self.pos = (self.pos + out.len) % SAMPLE_CAPACITY;
+        self.abs_lo +%= @truncate(out.len);
+    }
+};
+
+/// Cursor `lead` samples before the wake mark; null without a ring or mark.
+pub fn openCursor(lead: usize) ?Cursor {
+    if (ring == null) return null;
+    const mark = wake_mark orelse return null;
+    const start = backlog.startSample(mark, lead, SAMPLE_CAPACITY);
+    return .{ .pos = @intCast(start % SAMPLE_CAPACITY), .abs_lo = @truncate(start) };
 }
 
 pub fn availableMs() u32 {

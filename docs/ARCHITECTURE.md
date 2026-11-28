@@ -22,6 +22,22 @@ Conversation flow:
 6. Clean teardown resets the gates and returns to local wake listening. The
    watchdog bounds blocking transport calls.
 
+Profile mode `gpt_live` replaces steps 3–5 with a direct GPT-Live WebRTC peer
+(`live_peer.c`). The wake endpoint returns the SDP answer, and the `oai-events`
+data channel drives the LEDs and the gate through `core/live_events.zig`.
+
+- **Wake backlog.** GPT-Live only takes input audio from the RTP track. After
+  `session.started`, `mic_src` replays the pre-roll ring, starting 200 ms
+  before detection. It is upsampled to 48 kHz and sent at up to 3x real time
+  until it catches up, then switches to live I2S (`core/backlog_core.zig`).
+- **Idle close.** The server closes idle sessions after the template's
+  `user_away_timeout`, like the LiveKit agent, and the device tears down on
+  `session.closed`. The device's 60 s silence timer remains a watchdog only.
+- **Planned standby window.** Pause after the away timeout, close at about
+  20 s, and show a paused LED state on `session.paused`. See IoTCloud's
+  `voice/docs/architecture/live-device-sessions.md` for the plan and the probe
+  results (`tools/protocol/probe_gpt_live_burst.py`).
+
 `core/session_reducer.zig` owns host-tested session transitions;
 `core/arbiter_core.zig` controls USB ownership hysteresis. In agent mode, sustained
 host capture causes clean session teardown and gives the microphone to USB.

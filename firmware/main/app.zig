@@ -387,13 +387,16 @@ fn onDataReceived(data: *const c.livekit_data_received_t, ctx: ?*anyopaque) call
 var live_output = std.atomic.Value(bool).init(false);
 var live_backend = std.atomic.Value(bool).init(false);
 var live_tracker = live.Tracker{};
+// Set on the agent task before the session opens; the peer thread that reads
+// it for a log line is created after, so no atomic is needed.
+var wake_detected_us: i64 = 0;
 
 fn onLiveEvent(json: [*]const u8, len: usize, ctx: ?*anyopaque) callconv(.c) void {
     if (!currentCallback(ctx)) return;
     const event = json[0..len];
     switch (live.classify(event)) {
         .started => {
-            log.info("live session started", .{});
+            log.info("live session started {d} ms after wake", .{@divTrunc(c.esp_timer_get_time() - wake_detected_us, 1000)});
             pushEvent(.{ .agent_active = true });
             pushEvent(.{ .mic_published = true });
         },
@@ -661,6 +664,7 @@ fn waitForWakeWord() void {
     // Rare race: detection latched in the same tick the mic went to USB.
     // Restore the agent's ownership so the session hand-off starts clean.
     if (arb.owner == .usb) revokeUsbToIdle();
+    wake_detected_us = c.esp_timer_get_time();
     xvf_ui.setState(.waking); // ring: orbiting pixel — heard you, connecting
     log.info("wake word confirmed — fetching token", .{});
 }
@@ -748,17 +752,26 @@ fn completeWakeHandoff(st: *reducer.State, wake_id: u32) void {
     // live mic waited for the wake task to exit; send_ms is the pre-roll
     // data-channel burst that competes with the first live audio frames.
     const t0 = c.esp_timer_get_time();
+    // GPT-Live over WebRTC only takes input on the media track, so the words
+    // spoken during the connect are replayed through it: mic_src serves the
+    // ring faster than real time and goes live itself once caught up (the
+    // wake task keeps filling the ring until then).
+    if (transport == .gpt_live and !mic_src.isMuted() and mic_src.startBacklog()) {
+        log.info("mic handoff wake_id={d} backlog since_wake_ms={d}", .{ wake_id, @divTrunc(t0 - wake_detected_us, 1000) });
+        _ = st.step(.{ .preroll_sent = true });
+        return;
+    }
     wakeword.stop();
     const t_stop = c.esp_timer_get_time();
     mic_src.setLive(true); // RoomIO holds the live stream behind native pre-roll.
-    // GPT-Live over WebRTC cannot take injected audio: the mic just goes live.
     const sent = transport == .livekit and !mic_src.isMuted() and pre_roll.send(room, wake_id, &local_mic_sid, confirmPrerollBatch);
     const t_send = c.esp_timer_get_time();
-    log.info("mic handoff wake_id={d} pre_roll_ms={d} stop_ms={d} send_ms={d}", .{
+    log.info("mic handoff wake_id={d} pre_roll_ms={d} stop_ms={d} send_ms={d} since_wake_ms={d}", .{
         wake_id,
         pre_roll.availableMs(),
         @divTrunc(t_stop - t0, 1000),
         @divTrunc(t_send - t_stop, 1000),
+        @divTrunc(t0 - wake_detected_us, 1000),
     });
     _ = st.step(.{ .preroll_sent = sent });
 }

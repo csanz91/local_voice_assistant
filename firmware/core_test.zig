@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const aec = @import("main/core/aec_core.zig");
+const backlog = @import("main/core/backlog_core.zig");
 const decimator = @import("main/core/decimator.zig");
 const gate = @import("main/core/mic_gate.zig");
 const live = @import("main/core/live_events.zig");
@@ -1674,4 +1675,60 @@ test "live: a direct GPT-Live session drives the unchanged reducer to a live han
     var t = live.Tracker{};
     const speaking = t.onEvent(.output_activity, 0).?;
     try std.testing.expectEqual(@as(?bool, true), st.step(.{ .agent_state = speaking }).mic_gate);
+}
+
+// ── gpt_live wake backlog ───────────────────────────────────────────────────
+
+test "backlog upsampler: a 16 kHz frame becomes one 48 kHz frame at unity DC gain" {
+    var up = backlog.Upsampler{};
+    var in = [_]i16{1000} ** backlog.FRAME_IN;
+    var out: [backlog.FRAME_OUT]i16 = undefined;
+    _ = up.process(&in, &out);
+    // Past the filter's settling, every phase reproduces the input level.
+    for (out[30..]) |v| try std.testing.expect(@abs(@as(i32, v) - 1000) <= 3);
+}
+
+test "backlog upsampler: a 1 kHz tone keeps its level and the filter state spans frames" {
+    var up = backlog.Upsampler{};
+    var in: [backlog.FRAME_IN * 2]i16 = undefined;
+    for (&in, 0..) |*v, i| {
+        const t: f32 = @as(f32, @floatFromInt(i)) / 16000.0;
+        v.* = @intFromFloat(10000.0 * @sin(2.0 * std.math.pi * 1000.0 * t));
+    }
+    var out: [backlog.FRAME_OUT * 2]i16 = undefined;
+    const p1 = up.process(in[0..backlog.FRAME_IN], out[0..backlog.FRAME_OUT]);
+    const p2 = up.process(in[backlog.FRAME_IN..], out[backlog.FRAME_OUT..]);
+    try std.testing.expect(p1 > 9000 and p1 < 11000);
+    try std.testing.expect(p2 > 9000 and p2 < 11000);
+    // No seam between the two calls: neighbours stay close (1 kHz at 48 kHz
+    // moves at most ~1310 per sample at amplitude 10000).
+    for (out[1..], out[0 .. out.len - 1]) |b, a| try std.testing.expect(@abs(@as(i32, b) - a) < 1600);
+}
+
+test "backlog upsampler clamps instead of wrapping at full scale" {
+    var up = backlog.Upsampler{};
+    var in = [_]i16{ 32767, -32768 } ** (backlog.FRAME_IN / 2);
+    var out: [backlog.FRAME_OUT]i16 = undefined;
+    _ = up.process(&in, &out);
+}
+
+test "backlog pacing is RATE_X times real time" {
+    try std.testing.expectEqual(@as(i64, 5000), backlog.dueUs(5000, 0));
+    try std.testing.expectEqual(@as(i64, 5000 + 20_000), backlog.dueUs(5000, @intCast(backlog.RATE_X)));
+}
+
+test "backlog start: lead before the mark, bounded by the ring start and half the ring" {
+    const cap = pre_roll.SAMPLE_CAPACITY;
+    try std.testing.expectEqual(@as(u64, 50_000 - backlog.WAKE_LEAD_SAMPLES), backlog.startSample(50_000, backlog.WAKE_LEAD_SAMPLES, cap));
+    try std.testing.expectEqual(@as(u64, 0), backlog.startSample(100, backlog.WAKE_LEAD_SAMPLES, cap));
+    try std.testing.expectEqual(@as(u64, 1_000_000 - cap / 2), backlog.startSample(1_000_000, cap, cap));
+}
+
+test "backlog unread: wraps the 32-bit counter, and a reset or lap ends the replay" {
+    const cap = pre_roll.SAMPLE_CAPACITY;
+    try std.testing.expectEqual(@as(?usize, 0), backlog.unread(10, 10, cap));
+    try std.testing.expectEqual(@as(?usize, 330), backlog.unread(10, 0xFFFF_FFFF - 319, cap));
+    // Mute resets the writer to 0 while the reader is far ahead.
+    try std.testing.expectEqual(@as(?usize, null), backlog.unread(0, 500_000, cap));
+    try std.testing.expectEqual(@as(?usize, null), backlog.unread(@intCast(cap), 0, cap));
 }

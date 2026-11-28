@@ -19,6 +19,8 @@ const cfg = @import("config.zig");
 const gate_core = @import("core/mic_gate.zig");
 const pcm = @import("xvf_pcm.zig");
 const wakeword = @import("wakeword.zig");
+const pre_roll = @import("pre_roll.zig");
+const backlog = @import("core/backlog_core.zig");
 
 const log = std.log.scoped(.mic_src);
 
@@ -58,14 +60,97 @@ pub fn isMuted() bool {
     return hardware_muted.load(.acquire);
 }
 
-var live_flag = std.atomic.Value(bool).init(false);
+// Who feeds the capture pipeline. One atomic so the capture task's
+// backlog→live switch (cmpxchg) can never overwrite a teardown's idle.
+const Mode = enum(u8) {
+    /// Wake task owns I2S and fills the pre-roll ring; we emit paced silence.
+    idle,
+    /// gpt_live: replaying the pre-roll ring (wake task still owns I2S).
+    backlog,
+    /// We own I2S.
+    live,
+};
+var mode = std.atomic.Value(Mode).init(.idle);
 
 /// Until the wake→live handoff the wake task still owns I2S (it keeps filling
 /// the pre-roll ring through connect); the capture pipeline gets silence
 /// without touching the bus. app.zig flips this at the handoff event.
 pub fn setLive(v: bool) void {
     if (!v) publishWakeObservation(false, true);
-    live_flag.store(v, .release);
+    mode.store(if (v) .live else .idle, .release);
+}
+
+// ── gpt_live wake backlog ───────────────────────────────────────────────────
+// Capture-task state, set by startBacklog() before the mode is published.
+var cursor: pre_roll.Cursor = undefined;
+var upsampler = backlog.Upsampler{};
+var backlog_in: [backlog.FRAME_IN]i16 = undefined;
+var backlog_start_us: i64 = 0;
+var backlog_frames: u32 = 0;
+
+/// gpt_live handoff: replay the pre-roll from just before the wake word at up
+/// to RATE_X, then stop the wake task and go live from the capture task.
+/// False (nothing changed) without a ring/mark, or when the source cannot
+/// take 48 kHz 20 ms frames; the caller then does the plain live handoff.
+pub fn startBacklog() bool {
+    const rate = if (instance.info.sample_rate == 0) 48000 else instance.info.sample_rate;
+    if (rate != backlog.RATE_OUT) return false;
+    cursor = pre_roll.openCursor(backlog.WAKE_LEAD_SAMPLES) orelse return false;
+    upsampler.reset();
+    backlog_frames = 0;
+    backlog_start_us = c.esp_timer_get_time();
+    log.info("backlog start: {d} ms buffered, pts lead {d} ms", .{
+        (cursor.unread() orelse 0) * 1000 / backlog.RATE_IN,
+        ptsLeadMs(),
+    });
+    mode.store(.backlog, .release);
+    return true;
+}
+
+/// How far the published pts is ahead of the wall clock since capture start.
+fn ptsLeadMs() i64 {
+    const rate: u64 = if (instance.info.sample_rate == 0) 48000 else instance.info.sample_rate;
+    const pts_ms: i64 = @intCast(instance.samples_acc * 1000 / rate);
+    return pts_ms - @divTrunc(c.esp_timer_get_time() - capture_start_us, 1000);
+}
+
+fn sleepUntil(due_us: i64) void {
+    const wait_us = due_us - c.esp_timer_get_time();
+    if (wait_us >= 1000) c.vTaskDelay(@intCast(@divTrunc(wait_us, 1000)));
+}
+
+/// One upsampled backlog frame, or false once caught up (or muted / ring
+/// reset), when the caller must switch to live.
+fn serveBacklogFrame(frame: *c.esp_capture_stream_frame_t, total: usize) bool {
+    if (total != backlog.FRAME_OUT or isMuted()) return false;
+    const unread = cursor.unread() orelse return false;
+    if (unread < backlog.FRAME_IN) return false;
+    sleepUntil(backlog.dueUs(backlog_start_us, backlog_frames));
+    cursor.read(&backlog_in);
+    const out: [*]i16 = @ptrCast(@alignCast(frame.data));
+    updatePeak(upsampler.process(&backlog_in, out[0..total]));
+    backlog_frames += 1;
+    return true;
+}
+
+/// Caught up: stop the wake task (it exits after its current 10 ms read),
+/// replay what it wrote meanwhile, then take I2S. The wake task kept the RX
+/// channel latched and read it up to now, so no resync: a disable/enable here
+/// would drop the DMA backlog and cut the words at the seam. The live path's
+/// self-heal still resyncs a channel that comes up degenerate.
+fn finishBacklog(frame: *c.esp_capture_stream_frame_t, total: usize) bool {
+    const t_caught = c.esp_timer_get_time();
+    wakeword.stop();
+    if (serveBacklogFrame(frame, total)) return true; // the wake task's last chunk
+    if (mode.cmpxchgStrong(.backlog, .live, .acq_rel, .acquire) != null) return false; // torn down
+    resynced.store(true, .monotonic);
+    log.info("backlog done: replayed {d} ms in {d} ms, stop {d} ms, pts lead {d} ms", .{
+        @as(u64, backlog_frames) * 20,
+        @divTrunc(t_caught - backlog_start_us, 1000),
+        @divTrunc(c.esp_timer_get_time() - t_caught, 1000),
+        ptsLeadMs(),
+    });
+    return false;
 }
 
 /// Full-duplex is a RUNTIME decision, not just config.full_duplex: it is only
@@ -177,6 +262,8 @@ fn negotiateCaps(_: *c.esp_capture_audio_src_iface_t, in_cap: *c.esp_capture_aud
 fn start(_: *c.esp_capture_audio_src_iface_t) callconv(.c) c_int {
     instance.started = true;
     instance.samples_acc = 0;
+    capture_start_us = c.esp_timer_get_time();
+    silence_due_us = capture_start_us;
     resynced.store(false, .monotonic);
     log.info("mic source started (direct read, {s} slot, 48k)", .{@tagName(cfg.mic_channel)});
     return c.ESP_CAPTURE_ERR_OK;
@@ -347,6 +434,21 @@ fn writeCapturedSamples(out: [*]i16, got: usize, total: usize) void {
     }
 }
 
+var capture_start_us: i64 = 0;
+var silence_due_us: i64 = 0;
+
+fn writePacedSilence(frame: *c.esp_capture_stream_frame_t, total: usize) c_int {
+    const now = c.esp_timer_get_time();
+    // Never burst to catch up after a stall: resume from now.
+    if (silence_due_us < now - backlog.FRAME_US) silence_due_us = now;
+    sleepUntil(silence_due_us);
+    const rate: i64 = if (instance.info.sample_rate == 0) 48000 else instance.info.sample_rate;
+    silence_due_us += @divTrunc(@as(i64, @intCast(total)) * 1_000_000, rate);
+    writeSilentFrame(frame, total);
+    updatePts(frame, total);
+    return c.ESP_CAPTURE_ERR_OK;
+}
+
 fn updatePts(frame: *c.esp_capture_stream_frame_t, samples: usize) void {
     const rate: u64 = if (instance.info.sample_rate == 0) 48000 else instance.info.sample_rate;
     frame.pts = @truncate(instance.samples_acc * 1000 / rate);
@@ -382,11 +484,21 @@ fn readFrame(_: *c.esp_capture_audio_src_iface_t, frame: *c.esp_capture_stream_f
 
     // Pre-handoff: the wake task owns I2S and is filling the pre-roll ring.
     // Feed the pipeline silence without touching the bus — two concurrent
-    // i2s_channel_read callers would steal frames from each other.
-    if (!live_flag.load(.acquire)) {
-        writeSilentFrame(frame, total);
-        updatePts(frame, total);
-        return c.ESP_CAPTURE_ERR_OK;
+    // i2s_channel_read callers would steal frames from each other. Paced to
+    // the wall clock: this branch never blocks, so unpaced the encoder could
+    // run the stream ahead of real time through the connect and the replayed
+    // words would queue behind that silence at the server (the backlog logs
+    // print the pts lead to confirm it stays near zero).
+    switch (mode.load(.acquire)) {
+        .idle => return writePacedSilence(frame, total),
+        .backlog => {
+            if (serveBacklogFrame(frame, total) or finishBacklog(frame, total)) {
+                updatePts(frame, total);
+                return c.ESP_CAPTURE_ERR_OK;
+            }
+            if (mode.load(.acquire) != .live) return writePacedSilence(frame, total);
+        },
+        .live => {},
     }
 
     // readLiveSamples keeps draining I2S (so the DMA never overflows), but when

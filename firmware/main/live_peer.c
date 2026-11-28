@@ -53,6 +53,7 @@ typedef struct {
     bool stream_added;
     atomic_int state;
     atomic_uint_fast16_t stream_id;
+    int64_t opened_us; // live_peer_open entry, for the connect timing log
 } live_peer_t;
 
 static live_peer_t g;
@@ -150,6 +151,7 @@ static int on_channel_open(esp_peer_data_channel_info_t *ch, void *ctx) {
     (void)ctx;
     ESP_LOGI(TAG, "channel open: %s (%u)", ch->label ? ch->label : "?", ch->stream_id);
     if (ch->label && strcmp(ch->label, EVENTS_LABEL) == 0) {
+        ESP_LOGI(TAG, "%s open %lld ms after session open", EVENTS_LABEL, (esp_timer_get_time() - g.opened_us) / 1000);
         atomic_store(&g.stream_id, ch->stream_id);
         if (atomic_load(&g.state) == LIVE_PEER_STATE_CONNECTING) set_state(LIVE_PEER_STATE_CONNECTED);
     }
@@ -286,6 +288,7 @@ int live_peer_open(void *capturer, void *renderer, const char *endpoint, const c
     }
     set_state(LIVE_PEER_STATE_CONNECTING);
     const int64_t t0 = esp_timer_get_time();
+    g.opened_us = t0;
 
     esp_peer_default_cfg_t extra = {
         .data_ch_cfg = {
