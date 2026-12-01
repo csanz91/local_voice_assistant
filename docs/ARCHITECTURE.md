@@ -38,6 +38,14 @@ data channel drives the LEDs and the gate through `core/live_events.zig`.
   `voice/docs/architecture/live-device-sessions.md` for the plan and the probe
   results (`tools/protocol/probe_gpt_live_burst.py`).
 
+**Spoken reminders.** `announce.c` keeps a plain MQTT connection to the
+IoTCloud broker (provisioned `announce` block) and queues (up to four) the clip
+ids published on the speaker sensor's `aux/announce` topic. The idle wake loop
+polls the queue, downloads each clip (48 kHz mono s16le PCM) with the device
+credential into PSRAM, and writes it to the I2S TX widened to 32-bit stereo at
+80% volume (the device sits by the door). A wake heard during
+playback starts its session when the clip ends.
+
 `core/session_reducer.zig` owns host-tested session transitions;
 `core/arbiter_core.zig` controls USB ownership hysteresis. In agent mode, sustained
 host capture causes clean session teardown and gives the microphone to USB.

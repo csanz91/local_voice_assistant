@@ -390,6 +390,9 @@ pub extern fn sebastian_session_create(endpoint: [*:0]const u8, device_id: [*:0]
 // Mirror ESP_LOG to a remote UDP syslog server (config in NVS). Call after the
 // network is up; no-op if syslog_ip is unprovisioned. See syslog_sink.c.
 pub extern fn sebastian_syslog_start() void;
+/// Spoken reminders (announce.c): MQTT subscribe, then play while idle.
+pub extern fn sebastian_announce_start() bool;
+pub extern fn sebastian_announce_poll(tx: i2s_chan_handle_t) bool;
 pub extern fn sebastian_get_token_url(out: [*]u8, out_size: usize) bool;
 
 // Experimental direct GPT-Live WebRTC session (live_peer.c, profile gpt_live).

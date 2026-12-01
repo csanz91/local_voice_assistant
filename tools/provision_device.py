@@ -47,8 +47,16 @@ def prepare_config(cfg: object) -> dict:
         raise ValueError("el JSON debe llevar schema=sebastian.config.v1")
     cfg = {k: v for k, v in cfg.items() if k in {
         "schema", "mode", "wifi", "livekit", "telemetry", "audio", "session",
-        "device", "adoption", "profiles", "activeProfile",
+        "device", "adoption", "profiles", "activeProfile", "announce",
     }}
+    # Spoken reminders: the firmware validates the URL, token and topic.
+    announce = cfg.get("announce")
+    if announce is not None and (
+        not isinstance(announce, dict)
+        or not set(announce) <= {"mqttUrl", "mqttToken", "topic"}
+        or not all(isinstance(v, str) for v in announce.values())
+    ):
+        raise ValueError("announce debe ser un objeto con mqttUrl, mqttToken y topic (texto)")
     if "mode" in cfg and cfg["mode"] not in ("full_duplex", "half_duplex"):
         raise ValueError("mode inválido")
     legacy = cfg.pop("adoption", None)

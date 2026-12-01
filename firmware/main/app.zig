@@ -659,6 +659,9 @@ fn waitForWakeWord() void {
             .grant_usb => grantUsbFromIdle(),
             .revoke_usb => revokeUsbToIdle(),
         };
+        // Spoken reminder from IoTCloud (announce.c): only here, while idle,
+        // so it never shares the speaker with a session.
+        _ = c.sebastian_announce_poll(board.i2sTx());
         c.vTaskDelay(arbiter_core.TICK_MS);
     }
     // Rare race: detection latched in the same tick the mic went to USB.
@@ -1115,6 +1118,7 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
     // Generate the DTLS certificate once, off the wake-to-answer path.
     if (transport == .gpt_live) c.live_peer_prepare();
     c.sebastian_coredump_report();
+    _ = c.sebastian_announce_start(); // no-op until provisioned
 
     if (wakeword.init()) {
         health.ww = true;

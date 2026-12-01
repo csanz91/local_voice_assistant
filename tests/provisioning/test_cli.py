@@ -53,3 +53,13 @@ class ProvisioningTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnnounceProvisioningTests(unittest.TestCase):
+    def test_announce_block_passes_through_and_is_checked(self):
+        announce = {"mqttUrl": "mqtt://192.168.1.10:1883", "mqttToken": "a.b.c", "topic": "v1/l/d/s/aux/announce"}
+        cfg = {"schema": "sebastian.config.v1", "announce": announce}
+        self.assertEqual(provision.prepare_config(cfg)["announce"], announce)
+        for bad in ("mqtt://x", {"mqttUrl": 1}, {"extra": "x"}):
+            with self.assertRaises(ValueError):
+                provision.prepare_config({"schema": "sebastian.config.v1", "announce": bad})

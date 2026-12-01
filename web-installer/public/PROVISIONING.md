@@ -51,6 +51,36 @@ credentials. `POST /api/v2/device-voice-session` returns HTTP `200` and
 `{"serverUrl":"wss://…","participantToken":"…","roomName":"…","conversationId":"…"}`.
 Provider and LiveKit signing keys remain on the server.
 
+## Spoken reminders (announce)
+
+IoTCloud reminders can be spoken by the device. Provision the broker, the
+device's MQTT token and the speaker sensor's announce topic:
+
+```json
+{
+  "schema": "sebastian.config.v1",
+  "announce": {
+    "mqttUrl": "mqtt://192.168.1.10:1883",
+    "mqttToken": "<device MQTT JWT>",
+    "topic": "v1/{location_id}/{device_id}/{sensor_id}/aux/announce"
+  }
+}
+```
+
+- `mqttUrl` is `mqtt://` (plain, LAN) or `mqtts://`, without credentials.
+- `mqttToken` is the device MQTT token from
+  `GET /api/v2/devices/{device_id}/mqtt-auth` (not the voice credential). The
+  config dump only reports `mqttTokenSet`.
+- `topic` is exactly `v1/{location}/{device}/{sensor}/aux/announce`, where the
+  sensor is the device's `speaker` sensor in IoTCloud.
+- Empty strings erase a field; omitted fields keep their stored value.
+
+The web installer does not edit this block yet: send it with
+`uv run tools/provision_device.py <config.json> [port]`. The message carries
+only a clip id; the device downloads the clip from
+`…/device-announcements/{id}` next to the session endpoint, with
+`device.secret`, and plays it while idle (never during a conversation).
+
 ## Credentials and config dumps
 
 Omitting `wifi.password` or `device.secret` preserves the stored value. Empty

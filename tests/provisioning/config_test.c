@@ -61,5 +61,28 @@ int main(void) {
     jwt[1024]=0;
     snprintf(jwt_config,sizeof(jwt_config),"{\"schema\":\"sebastian.config.v1\",\"device\":{\"secret\":\"%s\"}}",jwt);
     assert(sebastian_provisioning_apply(jwt_config,err,sizeof(err)) && writes==before+1);
+    // Spoken reminders: plain/TLS MQTT URL, token, exact announce topic; empty erases.
+    static const char *announce_ok[] = {
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttUrl\":\"mqtt://192.168.1.10:1883\",\"mqttToken\":\"a.b.c\",\"topic\":\"v1/loc/dev/speaker/aux/announce\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttUrl\":\"mqtts://mqtt.example.com:8883\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttUrl\":\"\",\"mqttToken\":\"\",\"topic\":\"\"}}",
+    };
+    static const char *announce_bad[] = {
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttUrl\":\"http://broker\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttUrl\":\"mqtt://user:pw@broker\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"mqttToken\":\"has space\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"topic\":\"v1/+/dev/speaker/aux/announce\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"topic\":\"v1/loc/dev/aux/announce\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":{\"topic\":\"v1/loc/dev/speaker/aux/setState\"}}",
+        "{\"schema\":\"sebastian.config.v1\",\"announce\":\"mqtt://broker\"}",
+    };
+    for(size_t i=0;i<sizeof(announce_ok)/sizeof(*announce_ok);i++){
+        before=writes;
+        assert(sebastian_provisioning_apply(announce_ok[i],err,sizeof(err)) && writes==before+1);
+    }
+    for(size_t i=0;i<sizeof(announce_bad)/sizeof(*announce_bad);i++){
+        before=writes;
+        assert(!sebastian_provisioning_apply(announce_bad[i],err,sizeof(err)) && writes==before && !strcmp(err,"announce_config"));
+    }
     puts("provisioning: direct USB rejects oversized/non-array profiles before any NVS write;1023-byte boundary and omitted/empty profiles accepted");
 }

@@ -356,6 +356,13 @@ bool sebastian_provisioning_store_config(cJSON *root) {
     const cJSON *secret = cJSON_IsObject(device) ? cJSON_GetObjectItem(device, "secret") :
         cJSON_GetObjectItem(legacy, "deviceSecret");
     if (ok) ok = store_str_or_erase(h, "dev_secret", secret);
+    // Spoken reminders (announce.c): broker, device MQTT token, announce topic.
+    cJSON *ann = cJSON_GetObjectItem(root, "announce");
+    if (ok && ann) {
+        ok = store_str_or_erase(h, "ann_mqtt_url", cJSON_GetObjectItem(ann, "mqttUrl")) &&
+             store_str_or_erase(h, "ann_mqtt_tok", cJSON_GetObjectItem(ann, "mqttToken")) &&
+             store_str_or_erase(h, "ann_topic", cJSON_GetObjectItem(ann, "topic"));
+    }
     // Session timing (session_core / session_reducer read these through config.zig).
     cJSON *sess = cJSON_GetObjectItem(root, "session");
     if (ok && cJSON_IsObject(sess)) {
@@ -408,6 +415,11 @@ bool sebastian_provisioning_store_config(cJSON *root) {
 }
 
 bool sebastian_get_device_secret(char *out, size_t out_size) { return nvs_read_str("dev_secret", out, out_size); }
+bool sebastian_get_announce_config(char *url, size_t url_size, char *token, size_t token_size,
+                                   char *topic, size_t topic_size) {
+    return nvs_read_str("ann_mqtt_url", url, url_size) && nvs_read_str("ann_mqtt_tok", token, token_size) &&
+           nvs_read_str("ann_topic", topic, topic_size);
+}
 
 // Platform voice credentials are owner-provisioned finite JWTs. Boot remains
 // available without one (USB/setup); random local strings cannot authenticate.
@@ -485,6 +497,13 @@ static cJSON *config_dump(void) {
         cJSON *lk = cJSON_AddObjectToObject(root, "livekit");
         dump_str(h, lk, "tokenServerUrl", "token_url");
         dump_bool(h, lk, "allowInsecureHttp", "insecure_http");
+
+        // The MQTT token is a credential: report only whether it is set.
+        cJSON *ann = cJSON_AddObjectToObject(root, "announce");
+        dump_str(h, ann, "mqttUrl", "ann_mqtt_url");
+        dump_str(h, ann, "topic", "ann_topic");
+        size_t tlen = 0;
+        cJSON_AddBoolToObject(ann, "mqttTokenSet", nvs_get_str(h, "ann_mqtt_tok", NULL, &tlen) == ESP_OK && tlen > 1);
 
         cJSON *tel = cJSON_AddObjectToObject(root, "telemetry");
         dump_str(h, tel, "syslogIp", "syslog_ip");

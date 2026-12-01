@@ -27,6 +27,16 @@ bool sebastian_provisioning_apply(const char *json, char *err, size_t err_size) 
         (!allow || cJSON_IsBool(allow)) &&
         (!secret || (cJSON_IsString(secret) && (!secret->valuestring[0] || session_secret_valid(secret->valuestring))));
     if (!valid) { cJSON_Delete(root); snprintf(err, err_size, "session_config"); return false; }
+    // Spoken reminders. Empty strings erase, like the session fields.
+    const cJSON *ann = cJSON_GetObjectItem(root, "announce");
+    const cJSON *mqtt_url = cJSON_GetObjectItem(ann, "mqttUrl");
+    const cJSON *mqtt_token = cJSON_GetObjectItem(ann, "mqttToken");
+    const cJSON *topic = cJSON_GetObjectItem(ann, "topic");
+    valid = (!ann || cJSON_IsObject(ann)) &&
+        (!mqtt_url || (cJSON_IsString(mqtt_url) && (!mqtt_url->valuestring[0] || announce_mqtt_url_valid(mqtt_url->valuestring)))) &&
+        (!mqtt_token || (cJSON_IsString(mqtt_token) && (!mqtt_token->valuestring[0] || session_secret_valid(mqtt_token->valuestring)))) &&
+        (!topic || (cJSON_IsString(topic) && (!topic->valuestring[0] || announce_topic_valid(topic->valuestring))));
+    if (!valid) { cJSON_Delete(root); snprintf(err, err_size, "announce_config"); return false; }
     const cJSON *profiles = cJSON_GetObjectItem(root, "profiles");
     if (profiles) {
         char *compact = cJSON_IsArray(profiles) ? cJSON_PrintUnformatted(profiles) : NULL;
