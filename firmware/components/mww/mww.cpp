@@ -1,11 +1,13 @@
 // microWakeWord inference engine for Sebastian.
 //
-// Model: okay_nabu.tflite  (stock microWakeWord model, Kevin Ahrendt / ESPHome)
-// Input: [1, 2, 40] int8 — two consecutive 10ms filterbank feature frames.
+// Model: any microWakeWord v2 streaming model (stream_state_internal_quant).
+// Input: [1, N, 40] int8 — N consecutive 10ms filterbank feature frames, where
+//        N is the training stride (stock okay_nabu: 3; the Apple Silicon
+//        trainer's models: 2). N is read from the model at init.
 // Output: [1, 1] uint8 — detection probability.
 //
 // The audio frontend converts 16kHz PCM to 40-channel log-mel filterbank
-// features with a 30ms window and 10ms step. We accumulate two feature frames
+// features with a 30ms window and 10ms step. We accumulate N feature frames
 // before each model Invoke(). The streaming CNN's internal state lives in the
 // tensor arena and is preserved between Invoke() calls automatically.
 //
@@ -43,20 +45,20 @@ static constexpr int   kInZp     = -128;
 // Output quantization (scale=0.00390625 = 1/256, zero_point=0)
 static constexpr float kOutScale = 0.00390625f;
 
-// Tensor arena, allocated in PSRAM. The model JSON says 30000, but resource
-// variables (streaming state) also live here. Measured at runtime via
-// arena_used_bytes(): the model truly needs 36268 bytes. 40KB keeps a ~4.7KB
-// (13%) margin. AllocateTensors() failure halts the device, so do not trim
-// below the margin without re-measuring (the "used=… of …" boot log reports
-// the live figure).
+// Tensor arena, allocated in PSRAM; its size is passed to mww_init() by the
+// caller (wakeword.zig, per model). The model JSON's tensor_arena_size
+// undercounts: resource variables (streaming state) also live here. okay_nabu
+// truly needs 36268 bytes (measured via arena_used_bytes()), so it gets 40KB.
+// AllocateTensors() failure halts the device, so do not trim below the margin
+// without re-measuring (the "used=… of …" boot log reports the live figure).
 //
 // PSRAM, not internal SRAM: as a static internal array these 40KB were the
 // single largest internal consumer, and with the USB stack now resident
 // (convivencia) the LiveKit session ran out of internal/DMA heap mid-connect
-// ("Not enough memory for agent"). The working set (~34KB) fits the S3's 64KB
-// data cache, so inference stays inside its 20ms budget — the boot log's
-// feed_max is the number to watch if that ever stops being true.
-static constexpr size_t kArenaBytes = 40 * 1024;
+// ("Not enough memory for agent"). okay_nabu's working set (~34KB) fits the
+// S3's 64KB data cache, so inference stays inside its budget — a larger model
+// may not: the 5s telemetry's feed_max is the number to watch.
+static size_t arena_bytes = 0;
 
 // ── Static state ─────────────────────────────────────────────────────────────
 
@@ -65,9 +67,10 @@ static FrontendState   frontend_state;
 static tflite::MicroInterpreter *interpreter = nullptr;
 static tflite::MicroResourceVariables *resource_vars = nullptr;
 
-// 3-frame ring buffer (okay_nabu input is [1, 3, 40])
-static constexpr int kFramesPerInvoke = 3;
-static int8_t feat_ring[kFramesPerInvoke][kNumChannels];
+// Feature ring: frames_per_invoke slots, read from the model input [1, N, 40].
+static constexpr int kMaxFramesPerInvoke = 4;
+static int    frames_per_invoke = 3;
+static int8_t feat_ring[kMaxFramesPerInvoke][kNumChannels];
 static int    feat_count = 0;
 
 // Sliding window
@@ -114,7 +117,7 @@ static inline int8_t quantize(uint16_t raw) {
 // ── Public API ───────────────────────────────────────────────────────────────
 
 bool mww_init(const uint8_t *model_data, size_t /*model_len*/,
-              float probability_cutoff, int window_size) {
+              float probability_cutoff, int window_size, size_t arena_size) {
     cutoff   = probability_cutoff;
     win_size = window_size < 1 ? 1 : (window_size > 16 ? 16 : window_size);
 
@@ -135,19 +138,24 @@ bool mww_init(const uint8_t *model_data, size_t /*model_len*/,
     // variables (VAR_HANDLE ops), which require an explicit MicroResourceVariables.
     RegisterOps();
     auto *model = tflite::GetModel(model_data);
-    if (model->version() != TFLITE_SCHEMA_VERSION) return false;
+    if (model->version() != TFLITE_SCHEMA_VERSION) {
+        ESP_LOGE("mww", "model schema v%u, runtime expects v%u",
+                 (unsigned)model->version(), (unsigned)TFLITE_SCHEMA_VERSION);
+        return false;
+    }
 
     if (tensor_arena == nullptr) {
+        arena_bytes = arena_size;
         tensor_arena = (uint8_t *)heap_caps_aligned_alloc(
-            16, kArenaBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            16, arena_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (tensor_arena == nullptr) {
-            ESP_LOGE("mww", "tensor arena: %u bytes of PSRAM unavailable", (unsigned)kArenaBytes);
+            ESP_LOGE("mww", "tensor arena: %u bytes of PSRAM unavailable", (unsigned)arena_bytes);
             return false;
         }
     }
 
     static tflite::MicroAllocator *allocator =
-        tflite::MicroAllocator::Create(tensor_arena, kArenaBytes);
+        tflite::MicroAllocator::Create(tensor_arena, arena_bytes);
     static tflite::MicroResourceVariables *variables =
         tflite::MicroResourceVariables::Create(allocator, 8); // model has 6 VAR_HANDLEs
     static tflite::MicroInterpreter static_interp(
@@ -155,21 +163,32 @@ bool mww_init(const uint8_t *model_data, size_t /*model_len*/,
     interpreter = &static_interp;
     resource_vars = variables;
 
-    if (interpreter->AllocateTensors() != kTfLiteOk) return false;
+    // A model that needs an op missing from RegisterOps() or more arena than
+    // arena_bytes fails here; TFLM logs which one just above this line.
+    if (interpreter->AllocateTensors() != kTfLiteOk) {
+        ESP_LOGE("mww", "AllocateTensors failed (arena %u bytes)", (unsigned)arena_bytes);
+        return false;
+    }
 
-    // Measure actual arena occupancy so kArenaBytes can be right-sized: the
-    // 48KB is a round safety number (see kArenaBytes note); this reports what
-    // the model + streaming resource variables truly need.
+    // Measure actual arena occupancy so the caller's arena size can be
+    // right-sized: this reports what the model + streaming resource variables
+    // truly need.
     ESP_LOGI("mww", "tensor arena: used=%u of %u bytes (slack=%d)",
-             (unsigned)interpreter->arena_used_bytes(), (unsigned)kArenaBytes,
-             (int)kArenaBytes - (int)interpreter->arena_used_bytes());
+             (unsigned)interpreter->arena_used_bytes(), (unsigned)arena_bytes,
+             (int)arena_bytes - (int)interpreter->arena_used_bytes());
 
     TfLiteTensor *in = interpreter->input(0);
     if (in->dims->size != 3 ||
-        in->dims->data[1] != kFramesPerInvoke ||
-        in->dims->data[2] != kNumChannels) {
+        in->dims->data[1] < 1 || in->dims->data[1] > kMaxFramesPerInvoke ||
+        in->dims->data[2] != kNumChannels ||
+        in->type != kTfLiteInt8) {
+        ESP_LOGE("mww", "unsupported model input (want int8 [1, 1..%d, %d])",
+                 kMaxFramesPerInvoke, kNumChannels);
         return false;
     }
+    frames_per_invoke = in->dims->data[1];
+    ESP_LOGI("mww", "model input [1, %d, %d]: one inference per %d ms",
+             frames_per_invoke, kNumChannels, frames_per_invoke * kStepMs);
 
     return true;
 }
@@ -189,19 +208,19 @@ bool mww_feed(const int16_t *pcm_16k, int num_samples) {
         if (out.size == 0) continue;
 
         // Quantize feature frame into the next ring slot
-        int slot = feat_count % kFramesPerInvoke;
+        int slot = feat_count % frames_per_invoke;
         for (int i = 0; i < kNumChannels; i++) {
             feat_ring[slot][i] = quantize(i < (int)out.size ? out.values[i] : 0);
         }
         feat_count++;
 
-        // Streaming contract: the model consumes kFramesPerInvoke FRESH frames
+        // Streaming contract: the model consumes frames_per_invoke FRESH frames
         // per Invoke (okay_nabu: [1,3,40], stride 30ms). Invoking on overlapping
         // windows would advance the internal state on duplicated data.
-        if (feat_count % kFramesPerInvoke != 0) continue;
+        if (feat_count % frames_per_invoke != 0) continue;
 
         int8_t *inp = interpreter->input(0)->data.int8;
-        for (int f = 0; f < kFramesPerInvoke; f++) {
+        for (int f = 0; f < frames_per_invoke; f++) {
             memcpy(inp + f * kNumChannels, feat_ring[f], kNumChannels);
         }
 

@@ -676,6 +676,7 @@ fn fetchConnectionAfterWake() ?token.Connection {
     return token.fetch() catch |err| {
         wakeword.stop(); // stop task and resync I2S for the next idle cycle
         logStageError("token fetch", err);
+        xvf_ui.setState(.ended); // ring: red fade — the call never connected
         c.vTaskDelay(2000);
         return null;
     };
@@ -716,6 +717,7 @@ fn openSessionForWake(audio: AudioPipeline, conn: ?token.Connection, wake_id: u3
     (if (conn) |connection| openSession(audio, connection) else openLiveSession(audio)) catch |err| {
         active_generation.store(0, .release);
         logStageError("session open", err);
+        xvf_ui.setState(.ended); // ring: red fade — the call never connected
         wakeword.stop();
         wdgDisarm();
         c.vTaskDelay(2000); // brief cooldown before retrying wake word
@@ -815,7 +817,7 @@ fn applyActions(st: *reducer.State, actions: reducer.Actions, wake_id: u32) void
         _ = mic_src.takeBargeRequest();
         if (transport == .livekit) publishBargeIn();
     }
-    if (actions.ui_active) xvf_ui.setState(.active); // ring: DoA beam — I'm listening
+    if (actions.ui_active) xvf_ui.setState(.active); // ring: solid green — I'm listening
     if (actions.handoff) completeWakeHandoff(st, wake_id);
     if (actions.ui_state) |state| {
         xvf_ui.setState(switch (state) {
@@ -941,6 +943,9 @@ fn teardownActiveSession() void {
     }
     xvf_aec.logState(); // post-session: did the AEC converge this session?
     drainAndResetSpeaker();
+    // After the drain, so the goodbye's last words play under the speaking
+    // ring, not a "hung up" one. xvf_ui finishes the fade before IDLE shows.
+    xvf_ui.setState(.ended); // ring: red fade — hung up
     logHeap("post-drain");
 }
 

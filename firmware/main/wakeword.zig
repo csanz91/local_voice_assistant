@@ -24,7 +24,7 @@ const log = std.log.scoped(.wakeword);
 
 // ── C shim bindings (implemented in components/mww/mww.cpp) ─────────────────
 
-extern fn mww_init(data: [*]const u8, len: usize, cutoff: f32, window: c_int) bool;
+extern fn mww_init(data: [*]const u8, len: usize, cutoff: f32, window: c_int, arena: usize) bool;
 extern fn mww_feed(pcm_16k: [*]const i16, n: c_int) bool;
 extern fn mww_reset() void;
 extern fn mww_last_prob() f32;
@@ -44,6 +44,9 @@ const MODEL = @embedFile("okay_nabu.tflite");
 const PROBABILITY_CUTOFF: f32 = 0.95;
 // okay_nabu.json: sliding_window_size = 5 (the old custom model used 4).
 const SLIDING_WINDOW: c_int = 5;
+// PSRAM tensor arena. okay_nabu measured 36268B used (boot log "tensor arena:
+// used=…"); keep ~10% slack over the measured figure for any new model.
+const ARENA_BYTES: usize = 40 * 1024;
 
 // ── I2S decimation ───────────────────────────────────────────────────────────
 // XVF streams 48kHz stereo 32-bit; the model wants 16kHz mono. We read one
@@ -89,7 +92,7 @@ pub fn init() bool {
         };
         i2s_buf = @as([*]i32, @ptrCast(@alignCast(p)))[0..n];
     }
-    return mww_init(MODEL.ptr, MODEL.len, PROBABILITY_CUTOFF, SLIDING_WINDOW);
+    return mww_init(MODEL.ptr, MODEL.len, PROBABILITY_CUTOFF, SLIDING_WINDOW, ARENA_BYTES);
 }
 
 /// Spawn the detection task. Returns immediately; poll detected.
