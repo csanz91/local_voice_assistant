@@ -4,25 +4,38 @@ Use ESP-IDF **5.4.4**, Xtensa Zig **0.16.0-xtensa** and LiveKit ESP32 **0.3.10**
 The component lock and Zig SHA256s are committed. Do not upgrade the SDK during
 extraction. First build needs internet access to the Espressif registry and GitHub.
 
-## Docker or devcontainer
+## Native build (recommended)
 
-From the repository root:
+From the repository root, using a local ESP-IDF **5.4.4** installation (`IDF_PATH`
+or `~/esp/esp-idf` with `esp32s3` tools installed via `install.sh esp32s3`):
 
 ```sh
-make fw-build-docker
+make fw-build
 make fw-test fw-fmt http-test protocol-test
 ```
 
-The build runs a disposable `espressif/idf:v5.4.4` container with just this
-repository mounted at `/workspace`; it starts no backend services. The downloaded
-Linux Zig also runs through Docker when called by `tools/zig.sh` on macOS.
-Open the supplied devcontainer for interactive IDF commands and `make fw-build`.
-On a native installation, `tools/idf.sh` uses `IDF_PATH` or `~/esp/esp-idf`.
-Use a separate build directory when changing between native and Docker paths.
+`tools/idf.sh` automatically selects the ESP-IDF Python virtual environment
+under `~/.espressif/python_env/` (preventing conflicts with PlatformIO or
+Homebrew Python in `PATH`), clears `firmware/build` if it holds a `CMakeCache.txt`
+from another path (such as Docker), and keeps `path: ../components/livekit`
+relative in `firmware/dependencies.lock`. `tools/zig.sh` prefers the native
+macOS/Linux Zig binary in `firmware/build/` before falling back to Docker.
 
-ESP-IDF may rewrite the local LiveKit lock source to an absolute path. Before
-sharing, retain `path: ../components/livekit` in `firmware/dependencies.lock`.
-The main component describes the actual publisher-only data-channel patch.
+## Docker or devcontainer (fallback)
+
+If ESP-IDF 5.4.4 is not installed locally, use the pinned `espressif/idf:v5.4.4`
+container or the supplied devcontainer:
+
+```sh
+make fw-build-docker
+```
+
+The container mounts this repository at `/workspace`, delegates to
+`tools/idf.sh build` (so `firmware/dependencies.lock` stays relative), and
+starts no backend services. Open the supplied devcontainer for interactive IDF
+commands and `make fw-build`. Use `-B` (for example `tools/idf.sh -B build-native build`)
+if you want to keep separate native and Docker build directories without
+triggering automatic cache resets.
 
 ## Flash
 

@@ -4,7 +4,7 @@ Automated checks and board acceptance are separate. See the exact recorded
 results and limitations in [PHASE1_VALIDATION](docs/PHASE1_VALIDATION.md).
 
 ```sh
-make fw-build-docker
+make fw-build
 make check fw-fmt
 make installer-build
 ```

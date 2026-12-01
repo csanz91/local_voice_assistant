@@ -14,7 +14,7 @@ Build with ESP-IDF **5.4.4**, the pinned **0.16.0-xtensa Zig fork**, and the loc
 patched LiveKit **0.3.10** component:
 
 ```sh
-make fw-build-docker       # requires Docker; downloads dependencies/compiler
+make fw-build              # native ESP-IDF 5.4.4 build (fallback: make fw-build-docker)
 make fw-test fw-fmt        # pure firmware tests, formatting
 make http-test protocol-test provisioning-test
 make installer-build      # Node.js/npm; standalone web-installer/dist
