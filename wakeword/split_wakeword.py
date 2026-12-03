@@ -33,6 +33,8 @@ How it splits, and why:
 """
 
 import argparse
+from dataclasses import dataclass
+import re
 import subprocess
 import sys
 import wave
@@ -44,6 +46,15 @@ SR = 16000
 FRAME = 320  # 20 ms analysis frames
 
 
+@dataclass(frozen=True)
+class SplitConfig:
+    above_db: float = 12.0
+    merge_gap: float = 1.0
+    voicing: float = 0.45
+    min_voiced: float = 0.08
+    edge: float = 0.3
+
+
 def load(path: Path, af: str | None = None) -> np.ndarray:
     """Decode any format ffmpeg reads to 16 kHz mono float32 (optionally filtered)."""
     cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR)]
@@ -53,60 +64,111 @@ def load(path: Path, af: str | None = None) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def periodicity(y: np.ndarray, win: int = 640) -> np.ndarray:
+def periodicity(voiced_pcm: np.ndarray, win: int = 640) -> np.ndarray:
     """Per FRAME: peak normalized autocorrelation over 80-400 Hz pitch lags."""
-    n = max(0, (len(y) - win) // FRAME)
-    out = np.zeros(len(y) // FRAME, dtype=np.float32)
+    total_frames = len(voiced_pcm) // FRAME
+    out = np.zeros(total_frames, dtype=np.float32)
+    if len(voiced_pcm) < win:
+        return out
+    n = min(total_frames, (len(voiced_pcm) - win) // FRAME + 1)
     lo, hi, hann = SR // 400, SR // 80, np.hanning(win)
     for b in range(0, n, 2048):  # chunked to bound memory on long sessions
         m = min(2048, n - b)
         idx = np.arange(win)[None, :] + FRAME * (b + np.arange(m))[:, None]
-        ac = np.fft.irfft(np.abs(np.fft.rfft(y[idx] * hann, 2048)) ** 2)[:, :win]
+        ac = np.fft.irfft(np.abs(np.fft.rfft(voiced_pcm[idx] * hann, 2048)) ** 2)[:, :win]
         out[b: b + m] = ac[:, lo:hi].max(1) / (ac[:, 0] + 1e-12)
     return out
 
 
-def speech_segments(y: np.ndarray, voiced_src: np.ndarray, above_db: float,
-                    merge_gap: float, voicing: float, min_voiced: float, edge: float):
-    n = len(y) // FRAME
-    frames = y[: n * FRAME].reshape(n, FRAME)
+def speech_segments(
+    detect_pcm: np.ndarray,
+    voiced_pcm: np.ndarray,
+    cfg: SplitConfig,
+) -> tuple[list[tuple[int, int]], float, int]:
+    n = len(detect_pcm) // FRAME
+    if n == 0:
+        return [], -100.0, 0
+    frames = detect_pcm[: n * FRAME].reshape(n, FRAME)
     db = 10 * np.log10(np.mean(frames**2, axis=1) + 1e-10)
-    floor = np.percentile(db, 10)
-    loud = db > floor + above_db
-    v = periodicity(voiced_src)[:n]
-    v = np.pad(v, (0, n - len(v)))
-    on = loud & (v > voicing)
-    segs, start = [], None
-    for i, v in enumerate(on):
-        if v and start is None:
+    floor = float(np.percentile(db, 10))
+    loud = db > floor + cfg.above_db
+    voicing_scores = periodicity(voiced_pcm)[:n]
+    voicing_scores = np.pad(voicing_scores, (0, n - len(voicing_scores)))
+    on = loud & (voicing_scores > cfg.voicing)
+
+    segs: list[list[int]] = []
+    start: int | None = None
+    for i, is_on in enumerate(on):
+        if is_on and start is None:
             start = i
-        elif not v and start is not None:
+        elif not is_on and start is not None:
             segs.append([start, i])
             start = None
     if start is not None:
         segs.append([start, n])
-    min_frames = max(1, int(min_voiced * SR / FRAME))
+
+    min_frames = max(1, int(cfg.min_voiced * SR / FRAME))
     blips = sum(1 for s, e in segs if e - s < min_frames)
     segs = [[s, e] for s, e in segs if e - s >= min_frames]
-    merged = []
-    max_gap = int(merge_gap * SR / FRAME)
+
+    merged: list[list[int]] = []
+    max_gap = int(cfg.merge_gap * SR / FRAME)
     for s, e in segs:
         if merged and s - merged[-1][1] <= max_gap:
             merged[-1][1] = e
         else:
             merged.append([s, e])
-    # Widen by loudness alone (bounded) to keep the take's unvoiced edges.
-    max_edge = int(edge * SR / FRAME)
-    for seg in merged:
+
+    # Widen by loudness alone (bounded and clamped to neighbours) to keep the
+    # take's unvoiced edges without overlapping adjacent segments.
+    max_edge = int(cfg.edge * SR / FRAME)
+    for idx, seg in enumerate(merged):
+        left_bound = merged[idx - 1][1] if idx > 0 else 0
+        right_bound = merged[idx + 1][0] if idx + 1 < len(merged) else n
         k = 0
-        while k < max_edge and seg[0] > 0 and loud[seg[0] - 1]:
+        while k < max_edge and seg[0] > left_bound and loud[seg[0] - 1]:
             seg[0] -= 1
             k += 1
         k = 0
-        while k < max_edge and seg[1] < n and loud[seg[1]]:
+        while k < max_edge and seg[1] < right_bound and loud[seg[1]]:
             seg[1] += 1
             k += 1
     return [(s * FRAME, e * FRAME) for s, e in merged], floor, blips
+
+
+def clean_previous_clips(out_dir: Path, label: str) -> None:
+    """Remove prior clips for this exact label so re-runs do not leave stale takes."""
+    kept_re = re.compile(rf"^{re.escape(label)}_\d{{4}}\.wav$")
+    review_re = re.compile(rf"^{re.escape(label)}_(?:short|long)_\d{{3}}_\d+\.\d{{2}}s\.wav$")
+    if out_dir.exists():
+        for entry in out_dir.iterdir():
+            if entry.is_file() and kept_re.match(entry.name):
+                entry.unlink()
+    review_dir = out_dir / "_review"
+    if review_dir.is_dir():
+        for entry in review_dir.iterdir():
+            if entry.is_file() and review_re.match(entry.name):
+                entry.unlink()
+
+
+def parse_band(band: str) -> tuple[int, int]:
+    parts = band.split("-")
+    if len(parts) != 2:
+        raise ValueError(f"invalid --band {band!r}: expected LO-HI (e.g. 250-4000)")
+    try:
+        lo, hi = int(parts[0]), int(parts[1])
+    except ValueError as exc:
+        raise ValueError(f"invalid --band {band!r}: expected integer Hz values") from exc
+    nyquist = SR // 2
+    if not (0 < lo < hi < nyquist):
+        raise ValueError(f"invalid --band {band!r}: require 0 < lo < hi < {nyquist}")
+    return lo, hi
+
+
+def validate_label(label: str) -> str:
+    if not label or label in {".", ".."} or any(ch in label for ch in ("/", "\\", "\x00")):
+        raise ValueError(f"invalid --label {label!r}: must be a plain filename prefix")
+    return label
 
 
 def write(path: Path, clip: np.ndarray) -> None:
@@ -118,7 +180,7 @@ def write(path: Path, clip: np.ndarray) -> None:
         w.writeframes(pcm.tobytes())
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session", type=Path)
     ap.add_argument("--label", required=True, help="file prefix, e.g. oye_chaski_1m")
@@ -133,33 +195,61 @@ def main() -> int:
     ap.add_argument("--voicing", type=float, default=0.45, help="periodicity that counts as voice, 0-1 (default 0.45; lower if takes are missed, raise if noise still counts)")
     ap.add_argument("--min-voiced", type=float, default=0.08, help="ignore voiced bursts shorter than this, s (default 0.08)")
     ap.add_argument("--edge", type=float, default=0.3, help="max widening by loudness per side, s (default 0.3)")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
-    lo, hi = (int(v) for v in a.band.split("-"))
-    y = load(a.session)
-    detect = load(a.session, f"highpass=f={lo}:poles=2,highpass=f={lo}:poles=2,lowpass=f={hi}")
-    voiced_src = load(a.session, f"highpass=f=100:poles=2,lowpass=f={hi}")
-    segs, floor, blips = speech_segments(detect, voiced_src, a.above_db, a.merge_gap,
-                                         a.voicing, a.min_voiced, a.edge)
+    try:
+        label = validate_label(a.label)
+        lo, hi = parse_band(a.band)
+    except ValueError as exc:
+        ap.error(str(exc))
+
+    if a.min < 0 or a.max < a.min:
+        ap.error("--min must be >= 0 and --max must be >= --min")
+    if a.pad < 0 or a.merge_gap < 0 or a.min_voiced < 0 or a.edge < 0:
+        ap.error("--pad, --merge-gap, --min-voiced and --edge must be >= 0")
+    if not (0.0 <= a.voicing <= 1.0):
+        ap.error("--voicing must be between 0 and 1")
+
+    try:
+        raw_pcm = load(a.session)
+        detect_pcm = load(a.session, f"highpass=f={lo}:poles=2,highpass=f={lo}:poles=2,lowpass=f={hi}")
+        voiced_pcm = load(a.session, f"highpass=f=100:poles=2,lowpass=f={hi}")
+    except FileNotFoundError:
+        print("error: ffmpeg not found in PATH", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"").decode(errors="replace").strip()
+        print(f"error: ffmpeg failed to decode {a.session}: {detail or exc}", file=sys.stderr)
+        return 1
+
+    cfg = SplitConfig(
+        above_db=a.above_db,
+        merge_gap=a.merge_gap,
+        voicing=a.voicing,
+        min_voiced=a.min_voiced,
+        edge=a.edge,
+    )
+    segs, floor, blips = speech_segments(detect_pcm, voiced_pcm, cfg)
     review = a.out / "_review"
     a.out.mkdir(parents=True, exist_ok=True)
+    clean_previous_clips(a.out, label)
     pad = int(a.pad * SR)
     kept = flagged = 0
     for s, e in segs:
         dur = (e - s) / SR
-        clip = y[max(0, s - pad): min(len(y), e + pad)]
+        clip = raw_pcm[max(0, s - pad): min(len(raw_pcm), e + pad)]
         if a.min <= dur <= a.max:
             kept += 1
-            write(a.out / f"{a.label}_{kept:04d}.wav", clip)
+            write(a.out / f"{label}_{kept:04d}.wav", clip)
         else:
             flagged += 1
             review.mkdir(exist_ok=True)
             why = "short" if dur < a.min else "long"
-            write(review / f"{a.label}_{why}_{flagged:03d}_{dur:.2f}s.wav", clip)
-        if np.max(np.abs(clip)) >= 0.99:
+            write(review / f"{label}_{why}_{flagged:03d}_{dur:.2f}s.wav", clip)
+        if clip.size and np.max(np.abs(clip)) >= 0.99:
             print(f"  warning: take ending at {e / SR:.1f}s is clipped (too loud / too close)")
 
-    print(f"session {len(y) / SR:.1f}s, noise floor {floor:.0f} dBFS, {len(segs)} segments"
+    print(f"session {len(raw_pcm) / SR:.1f}s, noise floor {floor:.0f} dBFS, {len(segs)} segments"
           f" ({blips} short voiced bursts ignored)")
     print(f"kept {kept} clips -> {a.out}")
     if flagged:

@@ -40,8 +40,8 @@ registers a 1-channel 48 kHz USB input, clean capture with no micro-cuts.
   gates the capture in software (the ring goes dark). **Host mute/volume**
   (macOS input slider) arrive via UAC feature-unit callbacks and are applied
   after capture, so I2S keeps draining while muted.
-- The LED ring shows the DoA beam while you talk (ACTIVE state), same as in a
-  session.
+- The LED ring shows the amber DoA beam while you talk (`USB` state), dim-held
+  when silent.
 
 ## Build & flash
 

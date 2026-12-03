@@ -1,12 +1,13 @@
 //! Wake word detection task for Sebastian.
 //!
-//! Embeds okay_nabu.tflite (59KB) and runs the microWakeWord streaming CNN
+//! Embeds the active wake word model (ACTIVE below: ok_chaski.tflite, 135KB)
+//! and runs the microWakeWord streaming CNN
 //! on 16kHz mono PCM derived from the XVF3800 I2S stream. The task owns the
 //! I2S RX channel while it runs; on exit it resyncs the channel so that
 //! mic_src.readFrame() can take over cleanly when the LiveKit session opens.
 //!
 //! Call sequence (app_main):
-//!   init()     — load model once at boot (tensor arena in SRAM)
+//!   init()     — load model once at boot (tensor arena in PSRAM)
 //!   start()    — spawn the FreeRTOS detection task
 //!   (poll detected)
 //!   stop()     — block until the task has exited (it exits on its own after
@@ -29,24 +30,58 @@ extern fn mww_feed(pcm_16k: [*]const i16, n: c_int) bool;
 extern fn mww_reset() void;
 extern fn mww_last_prob() f32;
 
-// ── Model constants (from wakeword/okay_nabu.json) ──────────────────────────
+// ── Model selection ──────────────────────────────────────────────────────────
+// COMPILE-TIME: only the selected model's .tflite is embedded (the switch below
+// is resolved at comptime, so the other @embedFile is never analyzed/linked).
+// Switching back to the stock model is this one line plus a reflash.
 
-const MODEL = @embedFile("okay_nabu.tflite");
-// Detection threshold. The stock "okay_nabu" model (Kevin Ahrendt / ESPHome) is
-// well separated — its recommended cutoff is 0.97. We still run the two-stage
-// split: the board favors recall; any additional verification belongs server-side
-// (using the bounded pre-roll). Field data
-// 2026-07-14: genuine "Okay Nabu" peaks at 96-98% while every false trigger
-// (TV/ambient speech) stayed ≤77%, so 0.70 was too loose — background chatter
-// crossed the 5-frame moving average and opened phantom sessions. 0.95 sits
-// just under HA/ESPHome's stock 0.97 recommendation; re-validated on device
-// that genuine "Okay Nabu" still fires at this cutoff.
-const PROBABILITY_CUTOFF: f32 = 0.95;
-// okay_nabu.json: sliding_window_size = 5 (the old custom model used 4).
-const SLIDING_WINDOW: c_int = 5;
-// PSRAM tensor arena. okay_nabu measured 36268B used (boot log "tensor arena:
-// used=…"); keep ~10% slack over the measured figure for any new model.
-const ARENA_BYTES: usize = 40 * 1024;
+pub const Model = enum { ok_chaski, okay_nabu };
+pub const ACTIVE: Model = .ok_chaski;
+
+const Spec = struct {
+    data: []const u8,
+    /// Human-readable phrase for logs.
+    phrase: []const u8,
+    cutoff: f32,
+    window: c_int,
+    /// PSRAM tensor arena. The JSON's tensor_arena_size undercounts (streaming
+    /// resource variables also live here); size from the boot log's
+    /// "tensor arena: used=…" plus ~10% slack.
+    arena: usize,
+};
+
+const SPEC: Spec = switch (ACTIVE) {
+    // Custom "ok chaski" (wakeword/ok_chaski.json, microWakeWord trainer for
+    // Apple Silicon, run 20261203T073750, Spanish). Input [1, 2, 40]: one
+    // inference per 20 ms (okay_nabu: 30 ms). Cutoff/window are the trainer's
+    // calibration (0.25 FA/h target: recall 0.937, 0 FA in 9.7 h ambient).
+    // Arena: JSON says 30000 B (okay_nabu said 26080 and truly used 36268), so
+    // 64 KiB is a generous first guess. Trim to the measured figure + ~10%
+    // once the board reports it.
+    .ok_chaski => .{
+        .data = @embedFile("ok_chaski.tflite"),
+        .phrase = "ok chaski",
+        .cutoff = 0.96,
+        .window = 5,
+        .arena = 64 * 1024,
+    },
+    // Stock "okay_nabu" (Kevin Ahrendt / ESPHome, wakeword/okay_nabu.json).
+    // Recommended cutoff 0.97. Field data 2026-07-14: genuine "Okay Nabu"
+    // peaks at 96-98% while every false trigger (TV/ambient speech) stayed
+    // ≤77%, so 0.70 was too loose; 0.95 re-validated on device. The board
+    // favors recall; extra verification belongs server-side (bounded pre-roll).
+    .okay_nabu => .{
+        .data = @embedFile("okay_nabu.tflite"),
+        .phrase = "okay nabu",
+        .cutoff = 0.95,
+        .window = 5,
+        .arena = 40 * 1024, // measured 36268 B used
+    },
+};
+
+pub const MODEL_NAME = @tagName(ACTIVE);
+pub const MODEL_PHRASE = SPEC.phrase;
+pub const MODEL_BYTES = SPEC.data.len;
 
 // ── I2S decimation ───────────────────────────────────────────────────────────
 // XVF streams 48kHz stereo 32-bit; the model wants 16kHz mono. We read one
@@ -92,7 +127,7 @@ pub fn init() bool {
         };
         i2s_buf = @as([*]i32, @ptrCast(@alignCast(p)))[0..n];
     }
-    return mww_init(MODEL.ptr, MODEL.len, PROBABILITY_CUTOFF, SLIDING_WINDOW, ARENA_BYTES);
+    return mww_init(SPEC.data.ptr, SPEC.data.len, SPEC.cutoff, SPEC.window, SPEC.arena);
 }
 
 /// Spawn the detection task. Returns immediately; poll detected.
@@ -113,7 +148,7 @@ pub fn stop() void {
 
 // ── Session-time barge-in detection ──────────────────────────────────────────
 // While the agent speaks the mic is gated (half-duplex), but the wake model
-// is idle and the I2S is still being drained by mic_src — so "Okay Nabu"
+// is idle and the I2S is still being drained by mic_src — so the wake word
 // spoken OVER the agent can still be detected and used as an interrupt, the
 // same way Alexa's own name barges in. Shares the decimator and model state
 // with the idle task; only valid while that task is stopped (session active).

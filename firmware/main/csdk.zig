@@ -393,6 +393,7 @@ pub extern fn sebastian_syslog_start() void;
 /// Spoken reminders (announce.c): MQTT subscribe, then play while idle.
 pub extern fn sebastian_announce_start() bool;
 pub extern fn sebastian_announce_poll(tx: i2s_chan_handle_t) bool;
+pub extern fn sebastian_speaker_ensure_enabled(tx: i2s_chan_handle_t) bool;
 pub extern fn sebastian_get_token_url(out: [*]u8, out_size: usize) bool;
 
 // Experimental direct GPT-Live WebRTC session (live_peer.c, profile gpt_live).

@@ -25,7 +25,7 @@ que una prueba de un módulo puro no puede detectar.
 | `xvf_dfu.zig` | Control I2C serializado, versión/DFU del XVF, mute y LEDs. |
 | `xvf_aec.zig` | Configuración con lectura de comprobación y probes acústicos. |
 | `mic_src.zig` / `xvf_pcm.zig` | Captura acompasada al consumidor y conversión de muestras. |
-| `wakeword.zig` / `components/mww` | Modelo Okay Nabu, frontend, FIR y detección local. |
+| `wakeword.zig` / `components/mww` | Modelo de activación («ok chaski», seleccionable en compilación), frontend, FIR y detección local. |
 | `pre_roll.zig` | Audio previo a la activación en PSRAM y envío PCM nativo limitado. |
 | `profile.zig` / `profiles.c` | Perfiles NVS, selector y contabilidad de fallos de arranque. |
 | `usb_mic.zig` | Micrófono TinyUSB UAC2 y convivencia con el agente. |
@@ -58,7 +58,7 @@ un sistema OTA ni garantiza recuperación de cada fallo de hardware.
   sobrescribir desde NVS/perfil; el canal no cambia sin recompilar.
 - Captura directa desde el consumidor para evitar deriva entre relojes.
 - Reproducción mediante `av_render`, con colas acotadas. Volumen base 100.
-- Arena de inferencia de 40 KB en **PSRAM**, junto a otros buffers que no
+- Arena de inferencia por modelo en **PSRAM** (64 KB provisionales para `ok_chaski`), junto a otros buffers que no
   necesitan DMA interno. La convivencia TinyUSB/LiveKit depende de ese margen.
 - Anillo de pre-roll de 12 s; ventana enviada de hasta 2,5 s/80 KB. Una conexión
   lenta no debe convertir toda la espera en un envío mayor que la caché SCTP.

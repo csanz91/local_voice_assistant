@@ -176,9 +176,21 @@ fail:
     return NULL;
 }
 
+bool sebastian_speaker_ensure_enabled(i2s_chan_handle_t tx) {
+    // End-of-session av_render_reset() -> esp_codec_dev_close() disables i2s_tx;
+    // re-enable it here so announcements and wake chimes still play after a voice call.
+    i2s_chan_info_t info = {0};
+    if (i2s_channel_get_info(tx, &info) != ESP_OK || (!info.is_enabled && i2s_channel_enable(tx) != ESP_OK)) {
+        ESP_LOGW(TAG, "speaker channel unavailable");
+        return false;
+    }
+    return true;
+}
+
 // The speaker bus is 48 kHz, 32-bit stereo (board.zig): widen each sample,
 // scaled to VOLUME_PERCENT, and send it to both slots, as the boot tone probe does.
 static void play(i2s_chan_handle_t tx, const int16_t *pcm, size_t samples) {
+    if (!sebastian_speaker_ensure_enabled(tx)) return;
     static int32_t frames[PLAY_FRAMES * 2];
     for (size_t at = 0; at < samples; at += PLAY_FRAMES) {
         const size_t count = samples - at < PLAY_FRAMES ? samples - at : PLAY_FRAMES;

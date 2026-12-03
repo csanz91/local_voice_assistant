@@ -7,7 +7,7 @@ then selects LiveKit conversation mode or a standalone USB microphone.
 
 Conversation flow:
 
-1. The local Okay Nabu detector consumes LEFT/comms I2S audio and fills pre-roll.
+1. The local wake word detector ("ok chaski") consumes LEFT/comms I2S audio and fills pre-roll.
 2. A wake requests a session at the complete provisioned HTTPS endpoint, using
    the owner-issued, voice-scoped device bearer credential.
 3. LiveKit connects using the response's WSS URL and short-lived token. The

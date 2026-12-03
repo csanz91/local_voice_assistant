@@ -4,7 +4,7 @@
 //! load wake word model → idle detection loop.
 //!
 //! Idle loop (low power, no LiveKit):
-//!   wakeword task reads I2S directly and feeds the okay_nabu streaming CNN.
+//!   wakeword task reads I2S directly and feeds the wake word streaming CNN.
 //!   On detection → keep filling local pre-roll while opening LiveKit →
 //!   hand off the mic when the room and agent are ready → silence timeout →
 //!   close room → back to wake word detection.
@@ -648,6 +648,57 @@ fn revokeUsbToIdle() void {
     xvf_ui.setState(.idle);
 }
 
+const CHIME_SAMPLE_RATE: u32 = 48000;
+const CHIME_CHUNK_PAIRS: usize = 240; // 5 ms @ 48 kHz (matches board.zig dma_frame_num)
+const CHIME_AMP: f32 = 0.22;
+var chime_buf: [CHIME_CHUNK_PAIRS * 2]i32 = undefined;
+
+fn writeChimeTone(freq_hz: f32, duration_ms: u32, amp: f32) void {
+    const tx = board.i2sTx() orelse return;
+    const total_pairs: usize = @intCast(@as(u64, CHIME_SAMPLE_RATE) * duration_ms / 1000);
+    const fade_in_pairs: usize = CHIME_SAMPLE_RATE * 8 / 1000;
+    const fade_out_pairs: usize = CHIME_SAMPLE_RATE * 35 / 1000;
+    const step: f32 = 2.0 * std.math.pi * freq_hz / @as(f32, @floatFromInt(CHIME_SAMPLE_RATE));
+    var phase: f32 = 0;
+    var offset: usize = 0;
+
+    while (offset < total_pairs) {
+        const chunk: usize = @min(CHIME_CHUNK_PAIRS, total_pairs - offset);
+        for (0..chunk) |i| {
+            const idx = offset + i;
+            var env: f32 = 1.0;
+            if (idx < fade_in_pairs) {
+                env = @as(f32, @floatFromInt(idx)) / @as(f32, @floatFromInt(fade_in_pairs));
+            } else if (total_pairs - idx < fade_out_pairs) {
+                env = @as(f32, @floatFromInt(total_pairs - idx)) / @as(f32, @floatFromInt(fade_out_pairs));
+            }
+            const s: i32 = @intFromFloat(std.math.sin(phase) * amp * env * 2147483647.0);
+            chime_buf[i * 2 + 0] = s;
+            chime_buf[i * 2 + 1] = s;
+            phase += step;
+            if (phase > 2.0 * std.math.pi) phase -= 2.0 * std.math.pi;
+        }
+        var written: usize = 0;
+        const bytes = chunk * 2 * @sizeOf(i32);
+        if (c.i2s_channel_write(tx, &chime_buf, bytes, &written, 200) != c.ESP_OK) {
+            log.warn("confirmation chime write failed", .{});
+            return;
+        }
+        offset += chunk;
+    }
+}
+
+fn playWakeConfirmationChime() void {
+    const tx = board.i2sTx() orelse return;
+    if (!c.sebastian_speaker_ensure_enabled(tx)) return;
+    // Short two-note ascending chime (E5 -> A5) with smooth fade-in/fade-out.
+    writeChimeTone(659.25, 80, CHIME_AMP);
+    writeChimeTone(880.0, 140, CHIME_AMP);
+    @memset(&chime_buf, 0);
+    var written: usize = 0;
+    _ = c.i2s_channel_write(tx, &chime_buf, @sizeOf(@TypeOf(chime_buf)), &written, 200);
+}
+
 fn waitForWakeWord() void {
     // Convivencia: while idling for the wake word, the USB host can borrow
     // the mic — usage-driven, zero config (core/arbiter_core hysteresis).
@@ -668,8 +719,9 @@ fn waitForWakeWord() void {
     // Restore the agent's ownership so the session hand-off starts clean.
     if (arb.owner == .usb) revokeUsbToIdle();
     wake_detected_us = c.esp_timer_get_time();
-    xvf_ui.setState(.waking); // ring: orbiting pixel — heard you, connecting
-    log.info("wake word confirmed — fetching token", .{});
+    xvf_ui.setState(.active); // ring: immediate green flash + solid green
+    log.info("wake word confirmed — playing chime + connecting", .{});
+    playWakeConfirmationChime();
 }
 
 fn fetchConnectionAfterWake() ?token.Connection {
@@ -1061,21 +1113,20 @@ export fn app_main() callconv(.c) void {
         log.info("USB-serial window released", .{});
     }
     c.sebastian_provisioning_stop();
-    _ = usb_mic.initUac();
-    if (mic_src.create(board.recordHandle())) |src| usb_mic.bindMicSource(src);
-    logHeap("post-uac");
 
     switch (profile.activeMode()) {
-        .usb_mic => usb_mic.run(xvf_ok),
+        .usb_mic => {
+            _ = usb_mic.initUac();
+            if (mic_src.create(board.recordHandle())) |src| usb_mic.bindMicSource(src);
+            logHeap("post-uac");
+            usb_mic.run(xvf_ok);
+        },
         .agent, .gpt_live => |mode| {
             transport = if (mode == .gpt_live) .gpt_live else .livekit;
-            log.info("conversation transport: {s}", .{@tagName(transport)});
+            log.info("conversation transport: {s} (USB-serial console active)", .{@tagName(transport)});
             runAgent(xvf_ok, aec_configured);
-            // runAgent only returns when a boot stage failed. A degraded
-            // agent is still a microphone: the USB host keeps the mic.
-            usb_mic.grant();
-            xvf_ui.setState(.usb);
-            log.err("agent halted — USB mic keeps serving", .{});
+            xvf_ui.setState(.ended);
+            log.err("agent halted", .{});
         },
     }
 }
@@ -1127,7 +1178,7 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
 
     if (wakeword.init()) {
         health.ww = true;
-        log.info("wake word model loaded (okay_nabu, 59KB)", .{});
+        log.info("wake word model loaded ({s} \"{s}\", {d}B)", .{ wakeword.MODEL_NAME, wakeword.MODEL_PHRASE, wakeword.MODEL_BYTES });
     } else {
         log.err("wake word model init failed — halting", .{});
         return;

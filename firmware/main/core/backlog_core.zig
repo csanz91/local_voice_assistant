@@ -23,8 +23,10 @@ pub const FRAME_IN: usize = FRAME_OUT / FACTOR;
 /// while 3–4x replied in ~1 s. 3x also bounds the Opus encoder load.
 pub const RATE_X: i64 = 3;
 /// Replay from this long before the detection instant. Detection fires after
-/// the word (5-frame sliding window), so this keeps a request that starts
-/// right after "Nabu" whole without replaying the wake word or room noise.
+/// the word (5-inference sliding window), so this keeps a request that starts
+/// right after the wake word whole without replaying it or room noise. Tuned
+/// on okay_nabu (30 ms/inference); ok_chaski infers every 20 ms and may fire
+/// sooner after the word ends — check replays on device for a wake-word tail.
 pub const WAKE_LEAD_MS: u32 = 200;
 pub const WAKE_LEAD_SAMPLES: usize = RATE_IN * WAKE_LEAD_MS / 1000;
 

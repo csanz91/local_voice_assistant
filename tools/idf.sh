@@ -48,7 +48,16 @@ if ! command -v idf.py >/dev/null 2>&1; then
     rm -f "$TASK_LOG"
 fi
 
-TASK_FW="$(cd "$(dirname "$0")/../firmware" && pwd)"
+canon_dir() {
+    local d="${1%/}"
+    if [[ -d "$d" ]]; then
+        (cd "$d" && pwd -P)
+    else
+        printf '%s\n' "$d"
+    fi
+}
+
+TASK_FW="$(canon_dir "$(dirname "$0")/../firmware")"
 cd "$TASK_FW"
 
 # Keep the committed relative livekit path in dependencies.lock so neither
@@ -62,7 +71,7 @@ import re
 lock = Path("dependencies.lock")
 text = lock.read_text()
 updated = re.sub(
-    r"^([ \t]*path:[ \t]*)/[^\n]*components/livekit[ \t]*$",
+    r"""^([ \t]*path:[ \t]*)(['"]?)/[^\n]*components/livekit\2[ \t]*$""",
     r"\1../components/livekit",
     text,
     flags=re.MULTILINE,
@@ -75,9 +84,11 @@ PY
 normalize_livekit_lock
 trap normalize_livekit_lock EXIT
 
-# Detect -B <dir> / -B<dir> / --build-dir <dir> so stale Docker/host caches are
-# cleared cleanly instead of failing CMake's source-directory check.
+# Detect -B <dir> / -B<dir> / --build-dir <dir> and whether this invocation runs
+# a build/configure action so stale Docker/host caches are cleared cleanly
+# without wiping build artifacts needed by read-only commands (monitor, size).
 TASK_BUILD_DIR="build"
+TASK_NEEDS_BUILD=0
 TASK_PREV=""
 for TASK_ARG in "$@"; do
     if [[ "$TASK_PREV" == "-B" || "$TASK_PREV" == "--build-dir" ]]; then
@@ -85,30 +96,40 @@ for TASK_ARG in "$@"; do
         TASK_PREV=""
         continue
     fi
+    if [[ "$TASK_PREV" == "skip" ]]; then
+        TASK_PREV=""
+        continue
+    fi
     case "$TASK_ARG" in
         -B|--build-dir) TASK_PREV="$TASK_ARG" ;;
         -B*) TASK_BUILD_DIR="${TASK_ARG#-B}" ;;
         --build-dir=*) TASK_BUILD_DIR="${TASK_ARG#--build-dir=}" ;;
+        -C|-p|--port|-b|--baud|-D|-G|--generator) TASK_PREV="skip" ;;
+        build|all|app|bootloader|partition-table|reconfigure|menuconfig|confserver|set-target|save-defconfig|flash|app-flash|bootloader-flash|partition-table-flash|encrypted-flash|encrypted-app-flash|dfu|dfu-flash|uf2|uf2-app)
+            TASK_NEEDS_BUILD=1
+            ;;
     esac
 done
 
-TASK_STALE=""
-if [[ -f "$TASK_BUILD_DIR/CMakeCache.txt" ]]; then
-    TASK_CACHE_SRC=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$TASK_BUILD_DIR/CMakeCache.txt" | head -n1)
-    if [[ -n "$TASK_CACHE_SRC" && "$TASK_CACHE_SRC" != "$TASK_FW" ]]; then
-        TASK_STALE="source=$TASK_CACHE_SRC"
+if (( TASK_NEEDS_BUILD )); then
+    TASK_STALE=""
+    if [[ -f "$TASK_BUILD_DIR/CMakeCache.txt" ]]; then
+        TASK_CACHE_SRC=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$TASK_BUILD_DIR/CMakeCache.txt" | head -n1)
+        if [[ -n "$TASK_CACHE_SRC" && "$(canon_dir "$TASK_CACHE_SRC")" != "$TASK_FW" ]]; then
+            TASK_STALE="source=$TASK_CACHE_SRC"
+        fi
     fi
-fi
-if [[ -z "$TASK_STALE" && -f "$TASK_BUILD_DIR/bootloader/CMakeCache.txt" ]]; then
-    TASK_BL_SRC=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$TASK_BUILD_DIR/bootloader/CMakeCache.txt" | head -n1)
-    TASK_EXPECTED_BL="${IDF_PATH:-$HOME/esp/esp-idf}/components/bootloader/subproject"
-    if [[ -n "$TASK_BL_SRC" && "$TASK_BL_SRC" != "$TASK_EXPECTED_BL" ]]; then
-        TASK_STALE="bootloader=$TASK_BL_SRC"
+    if [[ -z "$TASK_STALE" && -f "$TASK_BUILD_DIR/bootloader/CMakeCache.txt" ]]; then
+        TASK_BL_SRC=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$TASK_BUILD_DIR/bootloader/CMakeCache.txt" | head -n1)
+        TASK_EXPECTED_BL="$(canon_dir "${IDF_PATH:-$HOME/esp/esp-idf}/components/bootloader/subproject")"
+        if [[ -n "$TASK_BL_SRC" && "$(canon_dir "$TASK_BL_SRC")" != "$TASK_EXPECTED_BL" ]]; then
+            TASK_STALE="bootloader=$TASK_BL_SRC"
+        fi
     fi
-fi
-if [[ -n "$TASK_STALE" ]]; then
-    echo "[idf.sh] Cleaning $TASK_BUILD_DIR (cached for $TASK_STALE)" >&2
-    rm -rf "$TASK_BUILD_DIR"
+    if [[ -n "$TASK_STALE" ]]; then
+        echo "[idf.sh] Cleaning $TASK_BUILD_DIR (cached for $TASK_STALE)" >&2
+        rm -rf "$TASK_BUILD_DIR"
+    fi
 fi
 
 idf.py "$@"

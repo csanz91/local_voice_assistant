@@ -270,4 +270,5 @@ No phase should restore the creator's server merely to make integration pass.
 Initial settings remain backend-controlled: use the existing home template and
 an available model pack, Spanish `es-ES`, and the stock Okay Nabu model until
 explicitly changed. These defaults avoid expanding the extraction into an
-assistant-model or wake-word redesign.
+assistant-model or wake-word redesign. (The wake word was changed on 2026-12-03
+to the custom "ok chaski" model; see [WAKE_WORD](WAKE_WORD.md).)

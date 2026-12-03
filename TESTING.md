@@ -28,7 +28,7 @@ policy; its production build validates TypeScript and Vite packaging.
 No automated check flashes hardware. On an identified ReSpeaker/XIAO, verify:
 
 - Boot/XVF DFU, audio in/out, comms channel, AEC readback/fallback and safe boot.
-- Okay Nabu activation, physical mute/software capture gating and state LEDs.
+- Wake word ("ok chaski") activation, physical mute/software capture gating and state LEDs.
 - Local profile selector, serial read/write/credential persistence and USB window.
 - USB input capture, host mute/volume, agent-to-USB takeover and release.
 - Session auth, HTTPS/WSS trusted chain/hostname, untrusted/expired cert rejection,

@@ -10,6 +10,7 @@ const pre_roll = @import("main/core/pre_roll_core.zig");
 const reducer = @import("main/core/session_reducer.zig");
 const selector = @import("main/core/selector_core.zig");
 const session = @import("main/core/session_core.zig");
+const ui = @import("main/core/ui_core.zig");
 const wifi = @import("main/core/wifi_core.zig");
 
 fn rawSample(sample: i32) i32 {
@@ -1731,4 +1732,148 @@ test "backlog unread: wraps the 32-bit counter, and a reset or lap ends the repl
     // Mute resets the writer to 0 while the reader is far ahead.
     try std.testing.expectEqual(@as(?usize, null), backlog.unread(0, 500_000, cap));
     try std.testing.expectEqual(@as(?usize, null), backlog.unread(@intCast(cap), 0, cap));
+}
+
+test "ui mailbox preserves ended edge across immediate idle overwrite" {
+    var mb = ui.StateMailbox{};
+    var ring = ui.RingState{};
+
+    // Enter speaking first (normal session).
+    mb.set(.speaking);
+    const s0 = ring.step(10, mb.poll());
+    try std.testing.expectEqual(ui.State.speaking, s0.state);
+
+    // teardownActiveSession() -> set(.ended), immediately followed by
+    // startWakeDetection() -> set(.idle) before uiTask polls.
+    mb.set(.ended);
+    mb.set(.idle);
+
+    const s1 = ring.step(11, mb.poll());
+    try std.testing.expectEqual(ui.State.ended, s1.state);
+    try std.testing.expectEqual(@as(u32, 0), s1.age);
+    try std.testing.expect(s1.changed);
+
+    // Stays in .ended for the full hold + fade duration even while mailbox holds .idle.
+    const total = ui.ENDED_HOLD + ui.ENDED_FADE;
+    for (1..total) |offset| {
+        const step = ring.step(11 + @as(u32, @intCast(offset)), mb.poll());
+        try std.testing.expectEqual(ui.State.ended, step.state);
+        try std.testing.expectEqual(@as(u32, @intCast(offset)), step.age);
+    }
+
+    // Returns to .idle on the frame after the fade completes.
+    const done = ring.step(11 + total, mb.poll());
+    try std.testing.expectEqual(ui.State.idle, done.state);
+    try std.testing.expect(done.changed);
+}
+
+test "ui ended fade is cut short by wake or usb and restarts on repeat ended" {
+    var mb = ui.StateMailbox{};
+    var ring = ui.RingState{};
+
+    // Pending ended cleared immediately if a new wake arrives before poll.
+    mb.set(.ended);
+    mb.set(.idle);
+    mb.set(.waking);
+    const wake = ring.step(5, mb.poll());
+    try std.testing.expectEqual(ui.State.waking, wake.state);
+
+    // Active fade cut short mid-way by USB takeover.
+    mb.set(.ended);
+    mb.set(.idle);
+    _ = ring.step(10, mb.poll());
+    mb.set(.usb);
+    const usb = ring.step(12, mb.poll());
+    try std.testing.expectEqual(ui.State.usb, usb.state);
+
+    // Back-to-back ended restarts the fade from age 0.
+    mb.set(.ended);
+    _ = ring.step(20, mb.poll());
+    const mid = ring.step(30, mb.poll());
+    try std.testing.expectEqual(ui.State.ended, mid.state);
+    try std.testing.expectEqual(@as(u32, 10), mid.age);
+    mb.set(.ended);
+    const restarted = ring.step(31, mb.poll());
+    try std.testing.expectEqual(ui.State.ended, restarted.state);
+    try std.testing.expectEqual(@as(u32, 0), restarted.age);
+}
+
+test "ui active entry flash runs on new session and skips on turn change" {
+    var mb = ui.StateMailbox{};
+    var ring = ui.RingState{};
+
+    mb.set(.waking);
+    _ = ring.step(1, mb.poll());
+    mb.set(.active);
+    const open = ring.step(2, mb.poll());
+    try std.testing.expectEqual(ui.State.active, open.state);
+    try std.testing.expectEqual(@as(u32, 0), open.age);
+
+    mb.set(.speaking);
+    _ = ring.step(10, mb.poll());
+    mb.set(.active);
+    const turn_from_speaking = ring.step(11, mb.poll());
+    try std.testing.expectEqual(ui.State.active, turn_from_speaking.state);
+    try std.testing.expectEqual(ui.FLASH_FRAMES, turn_from_speaking.age);
+
+    mb.set(.thinking);
+    _ = ring.step(15, mb.poll());
+    mb.set(.active);
+    const turn_from_thinking = ring.step(16, mb.poll());
+    try std.testing.expectEqual(ui.FLASH_FRAMES, turn_from_thinking.age);
+}
+
+test "ui flash and ended colours decay monotonically without dips or duplicate peak" {
+    // Listening flash starts at LISTEN_FLASH and decays monotonically to LISTEN.
+    var prev_flash = ui.listeningFlashColor(0);
+    try std.testing.expectEqual(ui.LISTEN_FLASH, prev_flash);
+    for (1..ui.FLASH_FRAMES + 1) |age| {
+        const col = ui.listeningFlashColor(@intCast(age));
+        for (0..3) |ch| {
+            try std.testing.expect(col[ch] <= prev_flash[ch]);
+            try std.testing.expect(col[ch] >= ui.LISTEN[ch]);
+        }
+        prev_flash = col;
+    }
+    try std.testing.expectEqual(ui.LISTEN, prev_flash);
+
+    // Ended holds full brightness for ENDED_HOLD frames, then immediately dims on frame ENDED_HOLD.
+    for (0..ui.ENDED_HOLD) |age| {
+        try std.testing.expectEqual(ui.ENDED, ui.endedColor(@intCast(age)));
+    }
+    var prev_end = ui.endedColor(ui.ENDED_HOLD - 1);
+    const first_fade = ui.endedColor(ui.ENDED_HOLD);
+    try std.testing.expect(first_fade[2] < prev_end[2]); // red channel strictly drops at hold->fade seam
+    prev_end = first_fade;
+    for (ui.ENDED_HOLD + 1..ui.ENDED_HOLD + ui.ENDED_FADE) |age| {
+        const col = ui.endedColor(@intCast(age));
+        try std.testing.expect(col[2] < prev_end[2]);
+        try std.testing.expect(col[2] > 0);
+        prev_end = col;
+    }
+    try std.testing.expectEqual(ui.OFF, ui.endedColor(ui.ENDED_HOLD + ui.ENDED_FADE));
+}
+
+test "ui triangleWave and Talker hysteresis behave as expected" {
+    try std.testing.expectEqual(@as(u32, 2), ui.triangleWave(0, 40, 2, 14));
+    try std.testing.expectEqual(@as(u32, 14), ui.triangleWave(20, 40, 2, 14));
+    try std.testing.expectEqual(@as(u32, 2), ui.triangleWave(40, 40, 2, 14));
+    try std.testing.expectEqual(@as(u32, 14), ui.triangleWave(0, 16, 14, 90));
+    try std.testing.expectEqual(@as(u32, 90), ui.triangleWave(8, 16, 14, 90));
+
+    var t = ui.Talker{};
+    try std.testing.expect(!t.feed(ui.VOICE_ON));
+    try std.testing.expect(!t.talking);
+    try std.testing.expect(t.feed(ui.VOICE_ON + 1)); // rising edge
+    try std.testing.expect(t.talking);
+    try std.testing.expect(!t.feed(ui.VOICE_ON + 500)); // stays talking, no re-lock
+    try std.testing.expect(!t.feed(ui.VOICE_OFF)); // hysteresis holds
+    try std.testing.expect(t.talking);
+    try std.testing.expect(!t.feed(ui.VOICE_OFF - 1));
+    try std.testing.expect(!t.talking);
+    t.lockBeam(9, 6);
+    try std.testing.expectEqual(@as(u8, 3), t.last_led);
+    _ = t.feed(ui.VOICE_ON + 1);
+    t.reset();
+    try std.testing.expect(!t.talking);
 }

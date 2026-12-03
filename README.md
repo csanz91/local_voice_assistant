@@ -1,7 +1,7 @@
 # Sebastian ESP32 voice firmware
 
 Reusable firmware for the Seeed ReSpeaker XVF3800 + XIAO ESP32-S3. It retains
-local Okay Nabu activation, XVF DSP/AEC, Opus/LiveKit audio, bounded pre-roll,
+local wake word activation ("ok chaski"), XVF DSP/AEC, Opus/LiveKit audio, bounded pre-roll,
 USB microphone and automatic microphone arbitration, persistent profiles,
 physical mute, LEDs, boot recovery and diagnostics.
 

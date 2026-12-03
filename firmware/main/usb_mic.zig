@@ -37,6 +37,7 @@ var host_gain = std.atomic.Value(u32).init(UNITY_GAIN);
 // signal. Ownership is granted by the agent's main loop (core/arbiter_core
 // hysteresis); until then inputCb feeds silence without touching I2S.
 var usb_owns = std.atomic.Value(bool).init(false);
+var uac_active = std.atomic.Value(bool).init(false);
 // Milliseconds, u32 with wrap-safe compares: Xtensa only has 32-bit atomics.
 // Initialized half a range away so boot (t≈0) never reads as "capturing".
 var last_read_ms = std.atomic.Value(u32).init(0x8000_0000);
@@ -47,7 +48,7 @@ fn nowMs() u32 {
 
 /// True while the host reads mic audio (sampled against the last callback).
 pub fn hostCapturing() bool {
-    return nowMs() -% last_read_ms.load(.monotonic) < 200;
+    return uac_active.load(.monotonic) and (nowMs() -% last_read_ms.load(.monotonic) < 200);
 }
 
 /// Register the shared mic source (agent path creates it for esp_capture;
@@ -173,6 +174,7 @@ pub fn initUac() bool {
         log.err("UAC device init failed — USB mic unavailable this boot", .{});
         return false;
     }
+    uac_active.store(true, .monotonic);
     return true;
 }
 
@@ -185,7 +187,7 @@ pub fn run(xvf_ok: bool) void {
     };
     bindMicSource(src);
     grant();
-    xvf_ui.setState(.active); // ring shows the DoA beam — "I'm listening"
+    xvf_ui.setState(.usb); // ring shows the amber DoA beam — the PC has the mic
     profile.bootNoteOk();
 
     if (xvf_ok) {
