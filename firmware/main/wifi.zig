@@ -2,8 +2,8 @@ const wifi_core = @import("core/wifi_core.zig");
 
 var state = wifi_core.State{};
 
-export fn chasqui_wifi_begin(trial: bool) callconv(.c) void {
-    state = .{ .trial = trial };
+export fn chasqui_wifi_begin() callconv(.c) void {
+    state = .{};
 }
 
 export fn chasqui_wifi_got_ip() callconv(.c) void {
@@ -11,8 +11,5 @@ export fn chasqui_wifi_got_ip() callconv(.c) void {
 }
 
 export fn chasqui_wifi_next_attempt_ms() callconv(.c) i32 {
-    return switch (state.disconnected()) {
-        .retry_in_ms => |ms| @intCast(ms),
-        .give_up => -1,
-    };
+    return @intCast(state.disconnected());
 }

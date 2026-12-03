@@ -30,7 +30,6 @@
 #include "live_peer.h"
 
 #include "livekit.h"
-#include "usb_device_uac.h"
 
 #include "profiles.h"
 #include "livekit_data_stream.h"
@@ -283,35 +282,20 @@ CHECK_VAL(MALLOC_CAP_8BIT, 1 << 2);
 CHECK_VAL(MALLOC_CAP_SPIRAM, 1 << 10);
 CHECK_VAL(MALLOC_CAP_INTERNAL, 1 << 11);
 CHECK_VAL(WIFI_PS_NONE, 0);
-CHECK_VAL(WIFI_PS_MIN_MODEM, 1);
 CHECK_VAL(ESP_MAC_WIFI_STA, 0);
 
 // --- profiles.c (self-owned struct; profile.zig mirrors it) ---
-CHECK_SIZE(chasqui_profile_t, 36);
+CHECK_SIZE(chasqui_profile_t, 32);
 CHECK_OFF(chasqui_profile_t, name, 0);
 CHECK_OFF(chasqui_profile_t, mode, 24);
 CHECK_OFF(chasqui_profile_t, full_duplex, 25);
 CHECK_OFF(chasqui_profile_t, fixed_beam, 26);
 CHECK_OFF(chasqui_profile_t, beam_az, 28);
-CHECK_OFF(chasqui_profile_t, wifi, 32);
-CHECK_OFF(chasqui_profile_t, telemetry, 33);
 CHECK_VAL(CHASQUI_PROFILE_MODE_AGENT, 0);
-CHECK_VAL(CHASQUI_PROFILE_MODE_USB_MIC, 1);
 CHECK_VAL(CHASQUI_PROFILE_MODE_GPT_LIVE, 2); // profile.zig Mode.gpt_live
 
-// --- live_peer.c (experimental direct GPT-Live; csdk.zig mirrors these) ---
+// --- live_peer.c (direct GPT-Live; csdk.zig mirrors these) ---
 CHECK_VAL(LIVE_PEER_STATE_IDLE, 0);
 CHECK_VAL(LIVE_PEER_STATE_CONNECTING, 1);
 CHECK_VAL(LIVE_PEER_STATE_CONNECTED, 2);
 CHECK_VAL(LIVE_PEER_STATE_ENDED, 3);
-
-// --- espressif__usb_device_uac (USB-mic mode) ---
-// Layout depends on CONFIG_USB_DEVICE_UAC_AS_PART staying off (two extra int
-// interface-number fields appear when set).
-CHECK_SIZE(uac_device_config_t, 24);
-CHECK_OFF(uac_device_config_t, skip_tinyusb_init, 0);
-CHECK_OFF(uac_device_config_t, output_cb, 4);
-CHECK_OFF(uac_device_config_t, input_cb, 8);
-CHECK_OFF(uac_device_config_t, set_mute_cb, 12);
-CHECK_OFF(uac_device_config_t, set_volume_cb, 16);
-CHECK_OFF(uac_device_config_t, cb_ctx, 20);

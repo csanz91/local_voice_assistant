@@ -46,8 +46,8 @@ def prepare_config(cfg: object) -> dict:
     if not isinstance(cfg, dict) or cfg.get("schema") != "chasqui.config.v1":
         raise ValueError("el JSON debe llevar schema=chasqui.config.v1")
     cfg = {k: v for k, v in cfg.items() if k in {
-        "schema", "mode", "wifi", "livekit", "telemetry", "audio", "session",
-        "device", "adoption", "profiles", "activeProfile", "announce",
+        "schema", "mode", "wifi", "livekit", "audio", "session",
+        "device", "profiles", "activeProfile", "announce",
     }}
     # Spoken reminders: the firmware validates the URL, token and topic.
     announce = cfg.get("announce")
@@ -59,13 +59,10 @@ def prepare_config(cfg: object) -> dict:
         raise ValueError("announce debe ser un objeto con mqttUrl, mqttToken y topic (texto)")
     if "mode" in cfg and cfg["mode"] not in ("full_duplex", "half_duplex"):
         raise ValueError("mode inválido")
-    legacy = cfg.pop("adoption", None)
     device = cfg.get("device", {})
     if not isinstance(device, dict):
         raise ValueError("device debe ser un objeto")
     device = {k: v for k, v in device.items() if k == "secret"}
-    if "secret" not in device and isinstance(legacy, dict) and "deviceSecret" in legacy:
-        device["secret"] = legacy["deviceSecret"]
     if "secret" in device:
         secret = device["secret"]
         if not isinstance(secret, str) or len(secret) > 1024 or any(not 33 <= ord(c) <= 126 for c in secret):
@@ -98,7 +95,6 @@ def prepare_config(cfg: object) -> dict:
         cfg["livekit"] = lk
     for section, fields in {
         "wifi": ("ssid", "password"),
-        "telemetry": ("syslogIp", "syslogPort"),
         "audio": ("fullDuplex", "fixedBeam", "fixedBeamAzimuthDeg"),
         "session": ("silenceTimeoutMs", "voiceLevel"),
     }.items():

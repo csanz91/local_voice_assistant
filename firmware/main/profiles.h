@@ -1,10 +1,9 @@
 // Provisioning profiles: named capability bundles stored in NVS.
 //
-// A profile composes what the device IS after boot: which app runs (agent /
-// USB mic) plus optional overrides of the audio config keys config.zig loads.
-// Unset fields (-1 / INT32_MIN) inherit whatever the legacy NVS keys or the
-// compiled defaults say, so a unit provisioned before profiles existed keeps
-// its behaviour under the built-in "agente" profile.
+// A profile selects the conversation transport (agent / gpt_live) plus
+// optional overrides of the audio config keys config.zig loads. Unset fields
+// (-1 / INT32_MIN) inherit whatever the legacy NVS keys or the compiled defaults
+// say.
 //
 // C shim for the same reason as provisioning.c: NVS + cJSON are far easier
 // here than through hand-written Zig bindings. profile.zig binds these.
@@ -19,8 +18,7 @@
 #define CHASQUI_PROFILES_JSON_CAPACITY 1024
 
 #define CHASQUI_PROFILE_MODE_AGENT 0
-#define CHASQUI_PROFILE_MODE_USB_MIC 1
-// Experimental: direct GPT-Live WebRTC conversation instead of LiveKit.
+// Direct GPT-Live WebRTC conversation instead of LiveKit.
 #define CHASQUI_PROFILE_MODE_GPT_LIVE 2
 
 typedef struct {
@@ -29,23 +27,11 @@ typedef struct {
     int8_t full_duplex; // -1 inherit, 0/1 override config.full_duplex
     int8_t fixed_beam;  // -1 inherit, 0/1 override config.fixed_beam
     int32_t beam_az;    // INT32_MIN inherit, else degrees
-    int8_t wifi;        // reserved (phase 3: WiFi+telemetry in usb_mic mode)
-    int8_t telemetry;   // reserved (phase 3)
 } chasqui_profile_t;
 
-// Fill `out` from the NVS `profiles` JSON array; built-ins ("agente",
-// "micro-usb") when the key is absent, unparseable or empty. Returns count.
+// Fill `out` from the NVS `profiles` JSON array; built-in ("agente") when the
+// key is absent, unparseable or empty. Returns count.
 int chasqui_profiles_load(chasqui_profile_t *out, int max);
 
 // Index of the NVS `active_prof` name inside `list`, or 0 when absent/unmatched.
 int chasqui_profiles_active_index(const chasqui_profile_t *list, int count);
-
-// Persist `name` as the active profile. False if it names no loaded profile.
-bool chasqui_profiles_set_active(const char *name);
-
-// Boot-failure guard: note_start increments and persists a counter and returns
-// the new value; note_ok resets it once the selected mode is up. Three straight
-// failed boots ⇒ the caller falls back to an agent profile (always
-// administrable) instead of boot-looping in a broken one.
-int32_t chasqui_boot_note_start(void);
-void chasqui_boot_note_ok(void);

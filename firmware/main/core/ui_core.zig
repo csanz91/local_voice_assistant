@@ -3,7 +3,7 @@
 
 const std = @import("std");
 
-pub const State = enum(u8) { idle, waking, active, usb, thinking, speaking, ended };
+pub const State = enum(u8) { idle, waking, active, thinking, speaking, ended };
 
 /// The XVF LED ring takes colour bytes in BGR order (calibrated on hardware:
 /// byte0=blue, byte1=green, byte2=red). Author colours as rgb() and the swap
@@ -31,8 +31,8 @@ const ENDED_PENDING_BIT: u32 = 1 << 8;
 /// `teardownActiveSession()` sets `.ended` and the main loop immediately calls
 /// `startWakeDetection()` -> `.idle` microseconds later, while `uiTask` polls
 /// every 80 ms. Preserving `ENDED_PENDING_BIT` across `.idle` writes guarantees
-/// the hang-up fade always runs, while any active transition (`.waking`, `.usb`,
-/// etc.) clears it and cuts the fade short.
+/// the hang-up fade always runs, while any active transition (`.waking`, etc.)
+/// clears it and cuts the fade short.
 pub const StateMailbox = struct {
     raw: std.atomic.Value(u32) = .init(@intFromEnum(State.idle)),
 
@@ -82,7 +82,7 @@ pub const RingState = struct {
             state = .ended;
         } else if (state == .idle and self.shown == .ended and frame -% self.entered < ENDED_HOLD + ENDED_FADE) {
             // IDLE is re-armed right after the teardown: let the hang-up fade
-            // finish first. Anything else (a new wake, USB) cuts it short.
+            // finish first. Anything else (a new wake) cuts it short.
             state = .ended;
         }
 

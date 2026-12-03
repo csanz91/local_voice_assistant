@@ -8,11 +8,10 @@
 //!   THINKING — agent working on a reply: two cyan comets spinning
 //!   SPEAKING — agent talking: the whole ring breathing violet
 //!   ENDED    — session hung up (or failed to open): red ring, fading out
-//!   USB      — PC owns the mic: amber DoA beam
 //!
-//! The state is set by app.zig's main loop (setState). During ACTIVE and USB
-//! the beam direction is locked for the duration of an utterance (approximated
-//! from the mic's own voice level) so it doesn't wander. Muting turns the ring off.
+//! The state is set by app.zig's main loop (setState). During ACTIVE the beam
+//! direction is locked for the duration of an utterance (approximated from the
+//! mic's own voice level) so it doesn't wander. Muting turns the ring off.
 
 const std = @import("std");
 const c = @import("csdk.zig");
@@ -26,7 +25,7 @@ pub const State = ui_core.State;
 
 var state_mailbox = ui_core.StateMailbox{};
 
-/// Set the invocation state shown on the ring. Called from app.zig / usb_mic.zig.
+/// Set the invocation state shown on the ring. Called from app.zig.
 pub fn setState(s: State) void {
     state_mailbox.set(s);
 }
@@ -42,9 +41,6 @@ const THINK = rgb(0, 80, 110); // THINKING comet heads (cyan)
 const THINK_TAIL = rgb(0, 14, 20);
 const SPEAK_MIN: u32 = 14; // SPEAKING violet breath floor / peak (red channel;
 const SPEAK_MAX: u32 = 90; // blue runs 1.6x) — never dark while it talks
-const USB_BEAM = rgb(90, 55, 0); // USB: same beam, amber — the PC has the mic
-const USB_HALO = rgb(18, 11, 0);
-const USB_HELD = rgb(6, 4, 0);
 
 const DIR_OFFSET: u8 = 6; // physical LED-0 vs azimuth-0 alignment (+180°)
 const BREATH_PERIOD: u32 = 40; // ~3.2s at 80ms/frame
@@ -54,10 +50,6 @@ const BREATH_PERIOD: u32 = 40; // ~3.2s at 80ms/frame
 // critical consumer of the bus: it steps aside and lets the session live on.
 const DEGRADED_AFTER: u32 = 12;
 const DEGRADED_DELAY: u32 = 2000;
-
-fn ring(idx: u8, center: [3]u8, halo: [3]u8) void {
-    ringOn(OFF, idx, center, halo);
-}
 
 /// A beam at `idx` (+ halo neighbours) painted over a solid background.
 fn ringOn(bg: [3]u8, idx: u8, center: [3]u8, halo: [3]u8) void {
@@ -130,15 +122,6 @@ fn renderEnded(age: u32) void {
     xvf.setLeds(.{ui_core.endedColor(age)} ** 12);
 }
 
-/// USB: amber DoA beam — the PC has the mic.
-fn renderUsb(talker: *ui_core.Talker) void {
-    if (trackTalker(talker)) {
-        ring(talker.last_led, USB_BEAM, USB_HALO);
-    } else {
-        ring(talker.last_led, USB_HELD, USB_HELD);
-    }
-}
-
 fn uiTask(_: ?*anyopaque) callconv(.c) void {
     var talker = ui_core.Talker{};
     var ring_state = ui_core.RingState{};
@@ -193,7 +176,6 @@ fn uiTask(_: ?*anyopaque) callconv(.c) void {
                 talker.reset();
             },
             .active => renderListening(step.age, &talker),
-            .usb => renderUsb(&talker),
             .ended => {
                 renderEnded(step.age);
                 talker.reset();

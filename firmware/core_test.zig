@@ -8,7 +8,6 @@ const live = @import("main/core/live_events.zig");
 const pcm = @import("main/xvf_pcm.zig");
 const pre_roll = @import("main/core/pre_roll_core.zig");
 const reducer = @import("main/core/session_reducer.zig");
-const selector = @import("main/core/selector_core.zig");
 const session = @import("main/core/session_core.zig");
 const ui = @import("main/core/ui_core.zig");
 const wifi = @import("main/core/wifi_core.zig");
@@ -1183,134 +1182,6 @@ test "reducer aec diagnostics window fires on cadence and resets" {
     try std.testing.expect(!first.?.keepalive);
 }
 
-// ── Boot profile selector ─────────────────────────────────────────────────────
-// The mute button arrives as a LATCHED state (each press flips it), so a
-// "press" is a state CHANGE between samples. See selector_core.zig.
-
-fn feedSteady(t: *selector.Trigger, muted: bool, ticks: u32) bool {
-    for (0..ticks) |_| {
-        if (t.feed(muted)) return true;
-    }
-    return false;
-}
-
-test "selector trigger fires on a double tap inside the window" {
-    var t = selector.Trigger{};
-    try std.testing.expect(!feedSteady(&t, false, 5)); // settled unmuted
-    try std.testing.expect(!t.feed(true)); // press 1 (edge)
-    try std.testing.expect(!feedSteady(&t, true, 3));
-    try std.testing.expect(t.feed(false)); // press 2 (edge) → trigger
-}
-
-test "selector trigger ignores a single press and a constant state" {
-    var one = selector.Trigger{};
-    _ = one.feed(false);
-    try std.testing.expect(!one.feed(true)); // just one edge
-    try std.testing.expect(!feedSteady(&one, true, selector.TRIGGER_WINDOW_MS / selector.TICK_MS));
-    try std.testing.expect(one.expired());
-
-    // A unit that simply boots muted: zero edges, never triggers.
-    var muted_boot = selector.Trigger{};
-    try std.testing.expect(!feedSteady(&muted_boot, true, selector.TRIGGER_WINDOW_MS / selector.TICK_MS));
-    try std.testing.expect(muted_boot.expired());
-}
-
-test "selector presses rotate the selection with wraparound" {
-    var s = selector.Selector{ .selected = 0, .count = 3 };
-    var state = false;
-    try std.testing.expectEqual(@as(?usize, null), s.feed(state)); // settle
-    for ([_]usize{ 1, 2, 0, 1 }) |expected| {
-        state = !state; // one press
-        try std.testing.expectEqual(@as(?usize, null), s.feed(state));
-        try std.testing.expectEqual(expected, s.selected);
-    }
-}
-
-test "selector confirms after silence and a press resets the silence timer" {
-    var s = selector.Selector{ .selected = 0, .count = 2 };
-    _ = s.feed(false); // settle
-    _ = s.feed(true); // press → selected 1
-    const silence_ticks = selector.CONFIRM_SILENCE_MS / selector.TICK_MS;
-    for (0..silence_ticks - 2) |_| {
-        try std.testing.expectEqual(@as(?usize, null), s.feed(true));
-    }
-    _ = s.feed(false); // press near the deadline → selected 0, timer resets
-    for (0..silence_ticks - 1) |_| {
-        try std.testing.expectEqual(@as(?usize, null), s.feed(false));
-    }
-    try std.testing.expectEqual(@as(?usize, 0), s.feed(false)); // silence confirm
-}
-
-test "selector absolute timeout confirms even while the button keeps toggling" {
-    var s = selector.Selector{ .selected = 0, .count = 2 };
-    var state = false;
-    var confirmed: ?usize = null;
-    var ticks: u32 = 0;
-    while (confirmed == null) : (ticks += 1) {
-        state = !state; // pathological: a press every tick
-        confirmed = s.feed(state);
-        try std.testing.expect(ticks <= selector.SELECTOR_TIMEOUT_MS / selector.TICK_MS);
-    }
-}
-
-// ── USB↔agent mic arbitration (modo convivencia) ─────────────────────────────
-
-const arbiter_core = @import("main/core/arbiter_core.zig");
-
-fn feedArb(a: *arbiter_core.Arbiter, capturing: bool, ticks: u32) ?arbiter_core.Transition {
-    var last: ?arbiter_core.Transition = null;
-    for (0..ticks) |_| {
-        if (a.feed(capturing)) |t| last = t;
-    }
-    return last;
-}
-
-test "arbiter yields to USB only after sustained capture" {
-    var a = arbiter_core.Arbiter{};
-    // A single-tick blip (Sound Settings meter poking the stream) is ignored.
-    try std.testing.expectEqual(@as(?arbiter_core.Transition, null), a.feed(true));
-    try std.testing.expectEqual(@as(?arbiter_core.Transition, null), a.feed(false));
-    try std.testing.expectEqual(arbiter_core.Owner.agent, a.owner);
-
-    // Sustained capture crosses the yield threshold exactly once.
-    const t = feedArb(&a, true, arbiter_core.YIELD_AFTER_MS / arbiter_core.TICK_MS);
-    try std.testing.expectEqual(arbiter_core.Transition.grant_usb, t.?);
-    try std.testing.expectEqual(arbiter_core.Owner.usb, a.owner);
-    try std.testing.expectEqual(@as(?arbiter_core.Transition, null), a.feed(true));
-}
-
-test "arbiter returns to the agent only after a long capture silence" {
-    var a = arbiter_core.Arbiter{};
-    _ = feedArb(&a, true, arbiter_core.YIELD_AFTER_MS / arbiter_core.TICK_MS);
-
-    const resume_ticks = arbiter_core.RESUME_AFTER_MS / arbiter_core.TICK_MS;
-    // A short gap (call renegotiation) must not bounce ownership.
-    try std.testing.expectEqual(@as(?arbiter_core.Transition, null), feedArb(&a, false, resume_ticks - 1));
-    try std.testing.expectEqual(@as(?arbiter_core.Transition, null), a.feed(true));
-    try std.testing.expectEqual(arbiter_core.Owner.usb, a.owner);
-
-    // A full silence window hands the mic back.
-    const t = feedArb(&a, false, resume_ticks);
-    try std.testing.expectEqual(arbiter_core.Transition.revoke_usb, t.?);
-    try std.testing.expectEqual(arbiter_core.Owner.agent, a.owner);
-}
-
-test "arbiter survives pathological flapping without livelock" {
-    var a = arbiter_core.Arbiter{};
-    var grants: u32 = 0;
-    var revokes: u32 = 0;
-    var capturing = false;
-    for (0..10_000) |i| {
-        if (i % 2 == 0) capturing = !capturing; // toggle every other tick
-        switch (a.feed(capturing) orelse continue) {
-            .grant_usb => grants += 1,
-            .revoke_usb => revokes += 1,
-        }
-    }
-    // Flapping faster than both hysteresis windows must never transition.
-    try std.testing.expectEqual(@as(u32, 0), grants + revokes);
-}
-
 const device_voice = @import("main/core/device_voice.zig");
 test "agent binding rejects missing, oversize and replacement identities" {
     var id = device_voice.Identity{};
@@ -1544,37 +1415,21 @@ test "speaker drain: gives up at the cap even if the speaker never goes quiet" {
     try std.testing.expect(session.speakerDrained(session.DRAIN_MAX_MS, true));
 }
 
-fn dropFor(st: *wifi.State, attempts: usize) wifi.Next {
-    var last: wifi.Next = .give_up;
+fn dropFor(st: *wifi.State, attempts: usize) u32 {
+    var last: u32 = 0;
     for (0..attempts) |_| last = st.disconnected();
     return last;
 }
 
-test "wifi: a new network on trial retries at once and gives up after JOIN_ATTEMPTS" {
-    var st = wifi.State{ .trial = true };
-    for (0..wifi.JOIN_ATTEMPTS) |_| {
-        try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = 0 }, st.disconnected());
-    }
-    try std.testing.expectEqual(wifi.Next.give_up, st.disconnected());
-}
-
-test "wifi: once online, a network that stays down is retried forever" {
-    var st = wifi.State{};
-    st.gotIp();
-    for (0..10_000) |_| {
-        try std.testing.expect(st.disconnected() != .give_up);
-    }
-}
-
-test "wifi: once online, the pause doubles from one second up to three minutes" {
+test "wifi: pause doubles from one second up to three minutes" {
     var st = wifi.State{};
     st.gotIp();
     const expected = [_]u32{ 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 180_000, 180_000 };
     for (expected) |ms| {
-        try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = ms }, st.disconnected());
+        try std.testing.expectEqual(ms, st.disconnected());
     }
     try std.testing.expectEqual(@as(u32, 180_000), wifi.MAX_PAUSE_MS);
-    try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = wifi.MAX_PAUSE_MS }, dropFor(&st, 100_000));
+    try std.testing.expectEqual(wifi.MAX_PAUSE_MS, dropFor(&st, 100_000));
 }
 
 test "wifi: a reconnection starts the next outage from the shortest pause" {
@@ -1582,28 +1437,13 @@ test "wifi: a reconnection starts the next outage from the shortest pause" {
     st.gotIp();
     _ = dropFor(&st, 50);
     st.gotIp();
-    try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = wifi.FIRST_PAUSE_MS }, st.disconnected());
+    try std.testing.expectEqual(wifi.FIRST_PAUSE_MS, st.disconnected());
 }
 
-test "wifi: joining at boot without a trial never gives up, so a router slower than the unit is waited for" {
+test "wifi: joining at boot backs off without giving up" {
     var st = wifi.State{};
-    try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = wifi.FIRST_PAUSE_MS }, st.disconnected());
-    try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = wifi.MAX_PAUSE_MS }, dropFor(&st, 10_000));
-}
-
-test "wifi: a trial network that got an IP is retried forever like any other" {
-    var st = wifi.State{ .trial = true };
-    st.gotIp();
-    for (0..10_000) |_| {
-        try std.testing.expect(st.disconnected() != .give_up);
-    }
-}
-
-test "wifi: attempts spent joining at boot do not count once online" {
-    var st = wifi.State{ .trial = true };
-    _ = dropFor(&st, wifi.JOIN_ATTEMPTS - 1);
-    st.gotIp();
-    try std.testing.expectEqualDeep(wifi.Next{ .retry_in_ms = wifi.FIRST_PAUSE_MS }, st.disconnected());
+    try std.testing.expectEqual(wifi.FIRST_PAUSE_MS, st.disconnected());
+    try std.testing.expectEqual(wifi.MAX_PAUSE_MS, dropFor(&st, 10_000));
 }
 
 // ── live_events: experimental direct GPT-Live (profile mode gpt_live) ────────
@@ -1767,7 +1607,7 @@ test "ui mailbox preserves ended edge across immediate idle overwrite" {
     try std.testing.expect(done.changed);
 }
 
-test "ui ended fade is cut short by wake or usb and restarts on repeat ended" {
+test "ui ended fade is cut short by wake and restarts on repeat ended" {
     var mb = ui.StateMailbox{};
     var ring = ui.RingState{};
 
@@ -1778,13 +1618,13 @@ test "ui ended fade is cut short by wake or usb and restarts on repeat ended" {
     const wake = ring.step(5, mb.poll());
     try std.testing.expectEqual(ui.State.waking, wake.state);
 
-    // Active fade cut short mid-way by USB takeover.
+    // Active fade cut short mid-way by a new wake.
     mb.set(.ended);
     mb.set(.idle);
     _ = ring.step(10, mb.poll());
-    mb.set(.usb);
-    const usb = ring.step(12, mb.poll());
-    try std.testing.expectEqual(ui.State.usb, usb.state);
+    mb.set(.waking);
+    const wake2 = ring.step(12, mb.poll());
+    try std.testing.expectEqual(ui.State.waking, wake2.state);
 
     // Back-to-back ended restarts the fade from age 0.
     mb.set(.ended);

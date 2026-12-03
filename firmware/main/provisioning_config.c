@@ -22,7 +22,6 @@ bool chasqui_provisioning_apply(const char *json, char *err, size_t err_size) {
     const bool insecure = cJSON_IsBool(allow) ? cJSON_IsTrue(allow) : chasqui_cfg_get_bool("insecure_http", false);
     const cJSON *dev = cJSON_GetObjectItem(root, "device");
     const cJSON *secret = cJSON_GetObjectItem(dev, "secret");
-    if (!secret) secret = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "adoption"), "deviceSecret");
     bool valid = (!url || (cJSON_IsString(url) && (!url->valuestring[0] || session_url_valid(url->valuestring, false, insecure)))) &&
         (!allow || cJSON_IsBool(allow)) &&
         (!secret || (cJSON_IsString(secret) && (!secret->valuestring[0] || session_secret_valid(secret->valuestring))));

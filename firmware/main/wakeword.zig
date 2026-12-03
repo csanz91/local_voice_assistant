@@ -31,11 +31,9 @@ extern fn mww_reset() void;
 extern fn mww_last_prob() f32;
 
 // ── Model selection ──────────────────────────────────────────────────────────
-// COMPILE-TIME: only the selected model's .tflite is embedded (the switch below
-// is resolved at comptime, so the other @embedFile is never analyzed/linked).
-// Switching back to the stock model is this one line plus a reflash.
+// COMPILE-TIME: embeds ok_chaski.tflite.
 
-pub const Model = enum { ok_chaski, okay_nabu };
+pub const Model = enum { ok_chaski };
 pub const ACTIVE: Model = .ok_chaski;
 
 const Spec = struct {
@@ -53,29 +51,14 @@ const Spec = struct {
 const SPEC: Spec = switch (ACTIVE) {
     // Custom "ok chaski" (wakeword/ok_chaski.json, microWakeWord trainer for
     // Apple Silicon, run 20261203T073750, Spanish). Input [1, 2, 40]: one
-    // inference per 20 ms (okay_nabu: 30 ms). Cutoff/window are the trainer's
-    // calibration (0.25 FA/h target: recall 0.937, 0 FA in 9.7 h ambient).
-    // Arena: JSON says 30000 B (okay_nabu said 26080 and truly used 36268), so
-    // 64 KiB is a generous first guess. Trim to the measured figure + ~10%
-    // once the board reports it.
+    // inference per 20 ms. Cutoff/window are the trainer's calibration
+    // (0.25 FA/h target: recall 0.937, 0 FA in 9.7 h ambient).
     .ok_chaski => .{
         .data = @embedFile("ok_chaski.tflite"),
         .phrase = "ok chaski",
         .cutoff = 0.96,
         .window = 5,
         .arena = 64 * 1024,
-    },
-    // Stock "okay_nabu" (Kevin Ahrendt / ESPHome, wakeword/okay_nabu.json).
-    // Recommended cutoff 0.97. Field data 2026-07-14: genuine "Okay Nabu"
-    // peaks at 96-98% while every false trigger (TV/ambient speech) stayed
-    // ≤77%, so 0.70 was too loose; 0.95 re-validated on device. The board
-    // favors recall; extra verification belongs server-side (bounded pre-roll).
-    .okay_nabu => .{
-        .data = @embedFile("okay_nabu.tflite"),
-        .phrase = "okay nabu",
-        .cutoff = 0.95,
-        .window = 5,
-        .arena = 40 * 1024, // measured 36268 B used
     },
 };
 

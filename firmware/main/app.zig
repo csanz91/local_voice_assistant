@@ -24,14 +24,11 @@ const cfg = @import("config.zig");
 const device_identity = @import("identity.zig");
 const mic_src = @import("mic_src.zig");
 const profile = @import("profile.zig");
-const selector = @import("selector.zig");
-const usb_mic = @import("usb_mic.zig");
 const xvf_dfu = @import("xvf_dfu.zig");
 const xvf_ui = @import("xvf_ui.zig");
 const wakeword = @import("wakeword.zig");
 const xvf_aec = @import("xvf_aec.zig");
 const pre_roll = @import("pre_roll.zig");
-const arbiter_core = @import("core/arbiter_core.zig");
 const session_core = @import("core/session_core.zig");
 const device_voice = @import("core/device_voice.zig");
 const reducer = @import("core/session_reducer.zig");
@@ -636,18 +633,6 @@ fn startWakeDetection() void {
     wakeword.start();
 }
 
-fn grantUsbFromIdle() void {
-    wakeword.stop(); // releases I2S (+ resync) for the incoming consumer
-    usb_mic.grant();
-    xvf_ui.setState(.usb); // ring: amber DoA beam — the PC has the mic
-}
-
-fn revokeUsbToIdle() void {
-    usb_mic.revoke();
-    wakeword.start();
-    xvf_ui.setState(.idle);
-}
-
 const CHIME_SAMPLE_RATE: u32 = 48000;
 const CHIME_CHUNK_PAIRS: usize = 240; // 5 ms @ 48 kHz (matches board.zig dma_frame_num)
 const CHIME_AMP: f32 = 0.22;
@@ -699,25 +684,15 @@ fn playWakeConfirmationChime() void {
     _ = c.i2s_channel_write(tx, &chime_buf, @sizeOf(@TypeOf(chime_buf)), &written, 200);
 }
 
+const IDLE_POLL_MS: u32 = 20;
+
 fn waitForWakeWord() void {
-    // Convivencia: while idling for the wake word, the USB host can borrow
-    // the mic — usage-driven, zero config (core/arbiter_core hysteresis).
-    // Ownership changes execute HERE, on the single agent task, so they can
-    // never race the wake/session hand-offs.
-    var arb = arbiter_core.Arbiter{};
     while (!wakeword.detected.load(.acquire)) {
-        if (arb.feed(usb_mic.hostCapturing())) |transition| switch (transition) {
-            .grant_usb => grantUsbFromIdle(),
-            .revoke_usb => revokeUsbToIdle(),
-        };
         // Spoken reminder from IoTCloud (announce.c): only here, while idle,
         // so it never shares the speaker with a session.
         _ = c.chasqui_announce_poll(board.i2sTx());
-        c.vTaskDelay(arbiter_core.TICK_MS);
+        c.vTaskDelay(IDLE_POLL_MS);
     }
-    // Rare race: detection latched in the same tick the mic went to USB.
-    // Restore the agent's ownership so the session hand-off starts clean.
-    if (arb.owner == .usb) revokeUsbToIdle();
     wake_detected_us = c.esp_timer_get_time();
     xvf_ui.setState(.active); // ring: immediate green flash + solid green
     log.info("wake word confirmed — playing chime + connecting", .{});
@@ -882,9 +857,6 @@ fn applyActions(st: *reducer.State, actions: reducer.Actions, wake_id: u32) void
 }
 
 fn logSessionClose(st: *const reducer.State, reason: reducer.CloseReason, raw_state: c_int) void {
-    // These lines feed tools/telemetry/bridge.py (RE_CLOSE_REASON) — the
-    // phrases "disconnected early", "agent close", "silence timeout" and
-    // "max duration" are load-bearing.
     const quiet_ms = (st.timing.tick - st.timing.last_voice_tick) * SESSION_TICK_MS;
     switch (reason) {
         .disconnected => log.info("room disconnected early (state={})", .{raw_state}),
@@ -899,7 +871,6 @@ fn logSessionClose(st: *const reducer.State, reason: reducer.CloseReason, raw_st
 fn runActiveSession(wake_id: u32) void {
     var st = reducer.State{};
     var raw_state: c_int = c.LIVEKIT_CONNECTION_STATE_DISCONNECTED;
-    var usb_capture_ticks: u32 = 0;
     var last_tick_us = c.esp_timer_get_time();
     var last_drain_us = last_tick_us;
     while (true) {
@@ -960,15 +931,6 @@ fn runActiveSession(wake_id: u32) void {
                     st.phase = .{ .done = .agent_close };
                 },
             }
-        }
-        // Convivencia: sustained USB capture mid-session means the user is at
-        // the PC deliberately using the mic — close cleanly; the idle loop
-        // grants ownership right after teardown.
-        if (tick_due) usb_capture_ticks = if (usb_mic.hostCapturing()) usb_capture_ticks + 1 else 0;
-        if (usb_capture_ticks * SESSION_TICK_MS >= arbiter_core.RESUME_AFTER_MS) {
-            usb_capture_ticks = 0;
-            log.info("USB capture takeover — closing session", .{});
-            pushEvent(.{ .agent_state = .close });
         }
         switch (st.phase) {
             .done => |reason| return logSessionClose(&st, reason, raw_state),
@@ -1042,19 +1004,12 @@ fn runWakeCycle(audio: AudioPipeline) void {
     teardownActiveSession();
 }
 
-// USB-serial provisioning window: TinyUSB claims the S3's only USB PHY at
-// initUac(), so these boot seconds are the only serial the device ever has —
-// in BOTH modes now (convivencia keeps the UAC device up alongside the
-// agent). Overlapped with the XVF bring-up, so the real added latency is
-// window minus bring-up time.
+// USB-serial provisioning window: wait briefly at boot for `chasqui.config.v1`
+// (tools/provision_device.py), then tear down the provisioning task/buffers
+// to reclaim ~12 KB of internal RAM before LiveKit/WiFi start.
 const USB_PROVISION_WINDOW_MS: u32 = 5000;
 
 export fn app_main() callconv(.c) void {
-    // Boot-failure guard: incremented now, cleared once the selected mode is
-    // up. Three straight failures ⇒ fall back to an agent profile below (the
-    // mode that is always administrable) instead of boot-looping.
-    const boot_failures = profile.bootNoteStart();
-
     if (!device_identity.init()) {
         log.err("device identity initialization failed — halting", .{});
         return;
@@ -1065,23 +1020,16 @@ export fn app_main() callconv(.c) void {
         return;
     };
 
-    // Serial provisioning receiver, first thing: the window below is the only
-    // moment chasqui.config.v1 / chasqui.profile.set can arrive over USB.
     c.chasqui_provisioning_start();
     const boot_us = c.esp_timer_get_time();
 
     // Config layering: legacy NVS keys / compiled defaults first (cfg.load),
-    // then the active profile's set fields overlay them (applyActive, after
-    // the selector had its chance to change the active profile).
+    // then the active profile's set fields overlay them.
     cfg.load();
     profile.load();
-    if (boot_failures >= 3) profile.forceAgentFallback();
 
     const xvf_master = confirmXvfMaster();
     const xvf_unmuted = unmuteXvf();
-    // Double-tap the mute button in the first 2 s → on-ring profile selector.
-    // Before xvf_ui.start() so the ring and the button are exclusively ours.
-    if (xvf_master and xvf_unmuted) selector.maybeRun();
     profile.applyActive();
 
     // applyConfig writes the gains + fixes the beam, all readback-verified; it
@@ -1091,44 +1039,19 @@ export fn app_main() callconv(.c) void {
     xvf_ui.start();
     const xvf_ok = xvf_master and xvf_unmuted and aec_configured;
     xvf_aec.logConfig(); // reference-chain snapshot (AEC diagnostics)
-    // AEC convergence self-test (config.probe_aec_on_boot): plays a session-level
-    // tone and reports converged — tests the REF_GAIN fix with no session/human.
-    if (cfg.probe_aec_on_boot) xvf_aec.probeReference();
-    if (cfg.probe_dual_channel_on_boot) xvf_aec.probeDualChannel();
-    if (cfg.probe_output_gain_on_boot) xvf_aec.probeOutputGain();
 
-    // Let the USB-serial window elapse, then hand the PHY to TinyUSB. The mic
-    // interface exists in BOTH modes (convivencia); plugged into a charger it
-    // simply never enumerates.
     const elapsed: u32 = @intCast(@min(
         @as(i64, USB_PROVISION_WINDOW_MS),
         @divTrunc(c.esp_timer_get_time() - boot_us, 1000),
     ));
     if (elapsed < USB_PROVISION_WINDOW_MS) c.vTaskDelay(USB_PROVISION_WINDOW_MS - elapsed);
-    // The installer's "load from device" holds the window so the edited config
-    // can come back on the same port (provisioning.c, 120 s after each get).
-    if (c.chasqui_provisioning_hold()) {
-        log.info("USB-serial window held open by the installer", .{});
-        while (c.chasqui_provisioning_hold()) c.vTaskDelay(100);
-        log.info("USB-serial window released", .{});
-    }
     c.chasqui_provisioning_stop();
 
-    switch (profile.activeMode()) {
-        .usb_mic => {
-            _ = usb_mic.initUac();
-            if (mic_src.create(board.recordHandle())) |src| usb_mic.bindMicSource(src);
-            logHeap("post-uac");
-            usb_mic.run(xvf_ok);
-        },
-        .agent, .gpt_live => |mode| {
-            transport = if (mode == .gpt_live) .gpt_live else .livekit;
-            log.info("conversation transport: {s} (USB-serial console active)", .{@tagName(transport)});
-            runAgent(xvf_ok, aec_configured);
-            xvf_ui.setState(.ended);
-            log.err("agent halted", .{});
-        },
-    }
+    transport = if (profile.activeMode() == .gpt_live) .gpt_live else .livekit;
+    log.info("conversation transport: {s} (USB-serial console active)", .{@tagName(transport)});
+    runAgent(xvf_ok, aec_configured);
+    xvf_ui.setState(.ended);
+    log.err("agent halted", .{});
 }
 
 fn runAgent(xvf_ok: bool, aec_configured: bool) void {
@@ -1155,21 +1078,11 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
     };
     health.audio = true;
 
-    // Boot counts as good from here: provisioning is listening and the audio
-    // stack is sane — the device is administrable. Deliberately BEFORE
-    // connectNetwork: a WiFi outage is not a broken boot, and counting it as
-    // one made the safe-boot fallback hijack the profile in the field.
-    profile.bootNoteOk();
-
     connectNetwork() catch |err| {
         logStageError("network", err);
         return;
     };
 
-    // Network is up: start mirroring logs to the remote syslog server, so the
-    // device's serial output reaches Loki even though nothing reads its UART in
-    // prod (power + WiFi only). No-op if syslog_ip is unprovisioned.
-    c.chasqui_syslog_start();
     logResetReason();
     // Generate the DTLS certificate once, off the wake-to-answer path.
     if (transport == .gpt_live) c.live_peer_prepare();

@@ -372,24 +372,18 @@ pub extern fn heap_caps_get_largest_free_block(caps: u32) usize;
 /// enabled). print_errors=true logs each corrupted block's address.
 pub extern fn heap_caps_check_integrity_all(print_errors: bool) bool;
 
-// --- WiFi (example_utils) + SNTP ---------------------------------------------
-pub extern fn lk_example_network_connect() bool;
+// --- WiFi + SNTP -------------------------------------------------------------
 // NVS-backed WiFi + serial provisioning (main/provisioning.c). net_connect uses
 // provisioned credentials only.
 pub extern fn chasqui_net_connect() bool;
 pub extern fn chasqui_provisioning_start() void;
-/// Cooperatively stop receiver and release its buffers/driver before TinyUSB.
+/// Cooperatively stop receiver and release its buffers/driver before LiveKit/WiFi.
 pub extern fn chasqui_provisioning_stop() void;
-/// True while a `chasqui.config.get` keeps the USB-serial window open (120 s).
-pub extern fn chasqui_provisioning_hold() bool;
 
 // Local provisioning and authenticated conversation sessions.
 pub extern fn chasqui_get_device_secret(out: [*]u8, size: usize) bool;
 pub extern fn chasqui_ensure_device_secret() bool;
 pub extern fn chasqui_session_create(endpoint: [*:0]const u8, device_id: [*:0]const u8, secret: [*:0]const u8, url_out: [*]u8, url_size: usize, token_out: [*]u8, token_size: usize, room_out: [*]u8, room_size: usize) c_int;
-// Mirror ESP_LOG to a remote UDP syslog server (config in NVS). Call after the
-// network is up; no-op if syslog_ip is unprovisioned. See syslog_sink.c.
-pub extern fn chasqui_syslog_start() void;
 /// Spoken reminders (announce.c): MQTT subscribe, then play while idle.
 pub extern fn chasqui_announce_start() bool;
 pub extern fn chasqui_announce_poll(tx: i2s_chan_handle_t) bool;
@@ -441,8 +435,6 @@ pub extern fn esp_capture_new_audio_dev_src(cfg: *esp_capture_audio_dev_src_cfg_
 
 // --- WiFi power save (off, for real-time audio stability) --------------------
 pub const WIFI_PS_NONE: c_int = 0;
-// usb_mic mode: audio rides USB, WiFi is optional telemetry only — modem sleep on.
-pub const WIFI_PS_MIN_MODEM: c_int = 1;
 pub extern fn esp_wifi_set_ps(ps_type: c_int) esp_err_t;
 
 // --- Device identity (hardware MAC) --------------------------------
@@ -455,19 +447,10 @@ pub extern fn esp_codec_dev_read(dev: esp_codec_dev_handle_t, data: *anyopaque, 
 pub extern fn esp_codec_dev_close(dev: esp_codec_dev_handle_t) c_int;
 pub extern fn esp_timer_get_time() i64;
 pub extern fn esp_restart() noreturn;
-// esp_reset_reason_t (esp_system.h): the cause of the last reset. Logged over
-// syslog at boot because the ROM's own `rst:0x..` line and any panic backtrace
-// only reach the UART/USB-JTAG console, which nothing reads in the field.
+// esp_reset_reason_t (esp_system.h): the cause of the last reset.
 pub extern fn esp_reset_reason() c_int;
-// Logs (and erases) the core dump left in flash by a previous panic. See
-// main/coredump_report.c.
+// Logs the core dump left in flash by a previous panic (main/coredump_report.c).
 pub extern fn chasqui_coredump_report() void;
-
-// Heap tracing around one session (heap_trace_report.c): start before the
-// connect, report after the teardown; what survives is what leaked.
-pub extern fn chasqui_heaptrace_init() void;
-pub extern fn chasqui_heaptrace_start() void;
-pub extern fn chasqui_heaptrace_report() void;
 
 pub const I2S_DATA_BIT_WIDTH_16BIT: c_int = 16;
 pub const I2S_SLOT_BIT_WIDTH_32BIT: c_int = 32;
@@ -506,28 +489,6 @@ pub const esp_capture_audio_src_iface_t = extern struct {
     stop: ?*const fn (*esp_capture_audio_src_iface_t) callconv(.c) c_int = null,
     close: ?*const fn (*esp_capture_audio_src_iface_t) callconv(.c) c_int = null,
 };
-
-// --- USB Audio Class device (espressif__usb_device_uac, USB-mic mode) --------
-// input_cb runs on the component's usb_mic_task and may block on I2S: the
-// task's vTaskDelayUntil pacing absorbs the wait, so the capture stays
-// consumer-paced exactly like mic_src under esp_capture.
-pub const uac_input_cb_t = ?*const fn ([*]u8, usize, *usize, ?*anyopaque) callconv(.c) esp_err_t;
-pub const uac_output_cb_t = ?*const fn ([*]u8, usize, ?*anyopaque) callconv(.c) esp_err_t;
-pub const uac_set_mute_cb_t = ?*const fn (u32, ?*anyopaque) callconv(.c) void;
-pub const uac_set_volume_cb_t = ?*const fn (u32, ?*anyopaque) callconv(.c) void;
-
-// Layout assumes CONFIG_USB_DEVICE_UAC_AS_PART=n (two extra c_int fields when
-// set — abi_check.c would catch the drift).
-pub const uac_device_config_t = extern struct {
-    skip_tinyusb_init: bool = false,
-    output_cb: uac_output_cb_t = null,
-    input_cb: uac_input_cb_t = null,
-    set_mute_cb: uac_set_mute_cb_t = null,
-    set_volume_cb: uac_set_volume_cb_t = null,
-    cb_ctx: ?*anyopaque = null,
-};
-
-pub extern fn uac_device_init(config: *uac_device_config_t) esp_err_t;
 
 // =============================================================================
 // ABI layout guards
@@ -747,13 +708,4 @@ comptime {
     std.debug.assert(@sizeOf(esp_capture_audio_src_iface_t) == 32);
     std.debug.assert(@offsetOf(esp_capture_audio_src_iface_t, "open") == 0);
     std.debug.assert(@offsetOf(esp_capture_audio_src_iface_t, "close") == 28);
-
-    // --- espressif__usb_device_uac ---
-    std.debug.assert(@sizeOf(uac_device_config_t) == 24);
-    std.debug.assert(@offsetOf(uac_device_config_t, "skip_tinyusb_init") == 0);
-    std.debug.assert(@offsetOf(uac_device_config_t, "output_cb") == 4);
-    std.debug.assert(@offsetOf(uac_device_config_t, "input_cb") == 8);
-    std.debug.assert(@offsetOf(uac_device_config_t, "set_mute_cb") == 12);
-    std.debug.assert(@offsetOf(uac_device_config_t, "set_volume_cb") == 16);
-    std.debug.assert(@offsetOf(uac_device_config_t, "cb_ctx") == 20);
 }

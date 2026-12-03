@@ -1,9 +1,8 @@
-// Serial provisioning + NVS-backed WiFi for the web installer (docs/installer).
+// Serial provisioning + NVS-backed WiFi for USB-serial setup (tools/provision_device.py).
 //
-// The web installer flashes a factory image and then sends one line over Web
-// Serial:  "chasqui.config.v1 {json}\n". This receiver stores the WiFi creds
-// in NVS and restarts; on the next boot chasqui_net_connect() uses them. If
-// NVS credentials are configured locally; factory images contain no secrets.
+// Sends one line over USB-Serial-JTAG: "chasqui.config.v1 {json}\n".
+// Stores WiFi/session/audio/profile settings in NVS and restarts. Factory
+// images contain no secrets.
 //
 // The esp_wifi/nvs/cJSON/usb_serial_jtag APIs are far easier in C than through
 // hand-written Zig bindings, so this lives here like session_http.c.
@@ -16,10 +15,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_mac.h"
 #include "esp_netif.h"
-#include "esp_random.h"
-#include "bootloader_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -37,20 +33,12 @@
 
 static const char *TAG = "provisioning";
 
-void chasqui_wifi_begin(bool trial);
+void chasqui_wifi_begin(void);
 void chasqui_wifi_got_ip(void);
 int32_t chasqui_wifi_next_attempt_ms(void);
 
 #define NVS_NS "chasqui"
 #define PROV_PREFIX "chasqui.config.v1 "
-#define PROV_SCHEMA CHASQUI_PROVISIONING_SCHEMA
-#define PROFILE_PREFIX "chasqui.profile.set "
-#define GET_CMD "chasqui.config.get"
-#define DUMP_PREFIX "chasqui.config.dump "
-// A config.get keeps the USB-serial window open this long so the installer can
-// show the stored config, let the operator edit it and send it back on the same
-// port (see app.zig: the window normally closes 5 s after boot).
-#define HOLD_AFTER_GET_MS (120U * 1000U)
 #define PROVISIONING_LINE_CAPACITY 8192
 
 #define NET_CONNECTED (1 << 0)
@@ -58,26 +46,14 @@ int32_t chasqui_wifi_next_attempt_ms(void);
 
 static EventGroupHandle_t net_events;
 static esp_timer_handle_t reconnect_timer;
-static bool usj_ready; // usb_serial_jtag driver installed (also used for replies)
-static atomic_uint_least32_t hold_until_ms;
+static bool usj_ready; // usb_serial_jtag driver installed
 static TaskHandle_t receiver_task;
 static atomic_bool stop_requested;
 static atomic_bool receiver_stopped;
 
-bool chasqui_provisioning_hold(void) {
-    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-    return (int32_t)(atomic_load_explicit(&hold_until_ms, memory_order_acquire) - now) > 0;
-}
-
-// ── Replies go out through stdout, i.e. the console — whose secondary output is
-//    the USB-Serial-JTAG the installer listens on. Writing through the driver
-//    (usb_serial_jtag_write_bytes) never reached the host on this board while the
-//    console's polling writer owns the same FIFO; stdout is what demonstrably
-//    arrives (2026-09-18). The log echo is truncated: the dump is ~300 bytes.
 static void reply(const char *line) {
     printf("%s\n", line);
     fflush(stdout);
-    // Config dumps contain the device credential: never duplicate into ESP logs.
     ESP_LOGI(TAG, "serial response sent");
 }
 
@@ -215,36 +191,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     }
 }
 
-// Settle any pending WiFi trial left by older firmware without erasing NVS.
-// New local USB updates are final; no network config writer remains.
-#define WIFI_TRIAL_MS (120 * 1000)
-
-static bool wifi_trial_pending(void) {
-    return chasqui_cfg_get_bool("wifi_trial", false);
-}
-
-static void wifi_trial_settle(bool success) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
-    if (!success) {
-        char ssid[33] = {0}, pass[65] = {0};
-        size_t sl = sizeof(ssid), pl = sizeof(pass);
-        if (nvs_get_str(h, "wifi_prev_ssid", ssid, &sl) == ESP_OK && ssid[0]) {
-            nvs_set_str(h, "wifi_ssid", ssid);
-            if (nvs_get_str(h, "wifi_prev_pass", pass, &pl) == ESP_OK) nvs_set_str(h, "wifi_pass", pass);
-            else nvs_erase_key(h, "wifi_pass");
-            ESP_LOGW(TAG, "wifi trial failed — restored previous network %s", ssid);
-        }
-        nvs_set_str(h, "last_err", "wifi-rollback");
-    }
-    nvs_erase_key(h, "wifi_prev_ssid");
-    nvs_erase_key(h, "wifi_prev_pass");
-    nvs_erase_key(h, "wifi_trial");
-    nvs_commit(h);
-    nvs_close(h);
-}
-
-// Returns true once an IP is obtained. Blocks like lk_example_network_connect.
+// Returns true once an IP is obtained.
 bool chasqui_net_connect(void) {
     nvs_ensure_init(); // MUST precede load_wifi_creds — it reads provisioned NVS
 
@@ -254,13 +201,11 @@ bool chasqui_net_connect(void) {
         ESP_LOGE(TAG, "no WiFi ssid (unprovisioned) — send chasqui.config.v1 over serial");
         return false;
     }
-    const bool trial = wifi_trial_pending();
-    if (trial) ESP_LOGW(TAG, "wifi trial: %s must obtain an IP within %d s or the previous network is restored", ssid, WIFI_TRIAL_MS / 1000);
 
     if (!net_events) net_events = xEventGroupCreate();
     const esp_timer_create_args_t reconnect_args = {.callback = reconnect, .name = "wifi_reconnect"};
     ESP_ERROR_CHECK(esp_timer_create(&reconnect_args, &reconnect_timer));
-    chasqui_wifi_begin(trial);
+    chasqui_wifi_begin();
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
@@ -282,19 +227,9 @@ bool chasqui_net_connect(void) {
 
     EventBits_t bits;
     do {
-        bits = xEventGroupWaitBits(net_events, NET_CONNECTED | NET_FAILED, pdFALSE, pdFALSE,
-                                   trial ? pdMS_TO_TICKS(WIFI_TRIAL_MS) : portMAX_DELAY);
-        if (trial && !(bits & (NET_CONNECTED | NET_FAILED))) bits |= NET_FAILED; // trial timeout
+        bits = xEventGroupWaitBits(net_events, NET_CONNECTED | NET_FAILED, pdFALSE, pdFALSE, portMAX_DELAY);
     } while (!(bits & (NET_CONNECTED | NET_FAILED)));
-    const bool connected = (bits & NET_CONNECTED) != 0;
-    if (trial) {
-        wifi_trial_settle(connected);
-        if (!connected) {
-            vTaskDelay(pdMS_TO_TICKS(300));
-            esp_restart();
-        }
-    }
-    return connected;
+    return (bits & NET_CONNECTED) != 0;
 }
 
 // ── Provisioning receiver ────────────────────────────────────────────────────
@@ -311,28 +246,12 @@ static bool store_str_or_erase(nvs_handle_t h, const char *key, const cJSON *ite
     return err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
 }
 
-// Set by the serial receiver around its own store: a USB provisioning is done
-// with the unit in hand, so a WiFi change there is final (no trial/rollback).
-static bool usj_ready_for_serial_provisioning;
-
 // The WiFi block is optional: absent values retain the existing network.
 static bool store_wifi_block(nvs_handle_t h, const cJSON *wifi) {
     if (!cJSON_IsObject(wifi)) return true;
     const cJSON *ssid = cJSON_GetObjectItem(wifi, "ssid");
     const cJSON *pass = cJSON_GetObjectItem(wifi, "password");
     if (!cJSON_IsString(ssid) || ssid->valuestring[0] == '\0') return false;
-
-    char cur_ssid[33] = {0}, cur_pass[65] = {0};
-    size_t sl = sizeof(cur_ssid), pl = sizeof(cur_pass);
-    const bool had = nvs_get_str(h, "wifi_ssid", cur_ssid, &sl) == ESP_OK && cur_ssid[0];
-    if (nvs_get_str(h, "wifi_pass", cur_pass, &pl) != ESP_OK) cur_pass[0] = '\0';
-    const bool changes = !had || strcmp(cur_ssid, ssid->valuestring) != 0 ||
-                         (cJSON_IsString(pass) && strcmp(cur_pass, pass->valuestring) != 0);
-    if (had && changes && !usj_ready_for_serial_provisioning) {
-        nvs_set_str(h, "wifi_prev_ssid", cur_ssid);
-        nvs_set_str(h, "wifi_prev_pass", cur_pass);
-        nvs_set_u8(h, "wifi_trial", 1);
-    }
     if (nvs_set_str(h, "wifi_ssid", ssid->valuestring) != ESP_OK) return false;
     if (cJSON_IsString(pass) && nvs_set_str(h, "wifi_pass", pass->valuestring) != ESP_OK) return false;
     return true;
@@ -351,10 +270,7 @@ bool chasqui_provisioning_store_config(cJSON *root) {
              store_cfg_bool(h, "insecure_http", cJSON_GetObjectItem(lk, "allowInsecureHttp"));
     }
     cJSON *device = cJSON_GetObjectItem(root, "device");
-    // Import old USB provisioning files without retaining any organization authority.
-    cJSON *legacy = cJSON_GetObjectItem(root, "adoption");
-    const cJSON *secret = cJSON_IsObject(device) ? cJSON_GetObjectItem(device, "secret") :
-        cJSON_GetObjectItem(legacy, "deviceSecret");
+    const cJSON *secret = cJSON_IsObject(device) ? cJSON_GetObjectItem(device, "secret") : NULL;
     if (ok) ok = store_str_or_erase(h, "dev_secret", secret);
     // Spoken reminders (announce.c): broker, device MQTT token, announce topic.
     cJSON *ann = cJSON_GetObjectItem(root, "announce");
@@ -371,19 +287,7 @@ bool chasqui_provisioning_store_config(cJSON *root) {
         cJSON *vl = cJSON_GetObjectItem(sess, "voiceLevel");
         if (cJSON_IsNumber(vl) && vl->valueint > 0) nvs_set_i32(h, "voice_lvl", (int32_t)vl->valueint);
     }
-    // Optional telemetry: UDP syslog receiver for the device's logs (the firmware
-    // ships ESP_LOG here since nothing reads its serial in prod). syslog_sink.c
-    // reads these at boot; absent ⇒ the sink stays off.
-    cJSON *tel = cJSON_GetObjectItem(root, "telemetry");
-    if (ok && cJSON_IsObject(tel)) {
-        cJSON *sip = cJSON_GetObjectItem(tel, "syslogIp");
-        if (cJSON_IsString(sip)) nvs_set_str(h, "syslog_ip", sip->valuestring);
-        cJSON *sport = cJSON_GetObjectItem(tel, "syslogPort");
-        if (cJSON_IsNumber(sport)) nvs_set_i32(h, "syslog_port", (int32_t)sport->valueint);
-    }
-    // Operating mode + audio behaviour (config.zig::load reads these at boot). All
-    // optional: absent keys keep config.zig's compiled defaults. mic_channel and
-    // session timing stay compile-time, so they are intentionally not stored here.
+    // Operating mode + audio behaviour (config.zig::load reads these at boot).
     cJSON *mode = cJSON_GetObjectItem(root, "mode");
     if (ok && cJSON_IsString(mode)) nvs_set_str(h, "mode", mode->valuestring);
     cJSON *audio = cJSON_GetObjectItem(root, "audio");
@@ -421,162 +325,16 @@ bool chasqui_get_announce_config(char *url, size_t url_size, char *token, size_t
            nvs_read_str("ann_topic", topic, topic_size);
 }
 
-// Platform voice credentials are owner-provisioned finite JWTs. Boot remains
-// available without one (USB/setup); random local strings cannot authenticate.
+// Platform voice credentials are owner-provisioned finite JWTs.
 bool chasqui_ensure_device_secret(void) {
     nvs_ensure_init();
     return true;
 }
 
-// Lightweight profile switch — no WiFi payload required, so an already
-// provisioned unit can change personality with one serial line:
-//   chasqui.profile.set {"name":"micro-usb"}
-static void handle_profile_set(const char *json) {
-    cJSON *root = cJSON_Parse(json);
-    const cJSON *name = root ? cJSON_GetObjectItem(root, "name") : NULL;
-    bool ok = cJSON_IsString(name) && chasqui_profiles_set_active(name->valuestring);
-    cJSON_Delete(root);
-    if (!ok) {
-        reply("chasqui.profile.err");
-        return;
-    }
-    reply("chasqui.profile.ok");
-    vTaskDelay(pdMS_TO_TICKS(300)); // let the reply drain before the reset
-    esp_restart();
-}
-
-// Read back what is stored in NVS, in the chasqui.config.v1 shape the installer
-// edits, so an already provisioned unit can be re-provisioned without retyping
-// everything. Only keys present in NVS are emitted (the installer merges them
-// over its defaults). The WiFi password never leaves the device: `passwordSet`
-// tells the installer there is one, and a config without `wifi.password` keeps it.
-static void dump_str(nvs_handle_t h, cJSON *obj, const char *json_key, const char *nvs_key) {
-    char buf[256];
-    size_t len = sizeof(buf);
-    if (nvs_get_str(h, nvs_key, buf, &len) == ESP_OK) cJSON_AddStringToObject(obj, json_key, buf);
-}
-
-static void dump_bool(nvs_handle_t h, cJSON *obj, const char *json_key, const char *nvs_key) {
-    uint8_t v;
-    if (nvs_get_u8(h, nvs_key, &v) == ESP_OK) cJSON_AddBoolToObject(obj, json_key, v != 0);
-}
-
-static void dump_i32(nvs_handle_t h, cJSON *obj, const char *json_key, const char *nvs_key) {
-    int32_t v;
-    if (nvs_get_i32(h, nvs_key, &v) == ESP_OK) cJSON_AddNumberToObject(obj, json_key, v);
-}
-
-// Physical USB readback only; includes the credential for operator pairing.
-static cJSON *config_dump(void) {
-    nvs_ensure_init();
-    nvs_handle_t h;
-    esp_err_t oe = nvs_open(NVS_NS, NVS_READONLY, &h);
-    if (oe != ESP_OK && oe != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGE(TAG, "dump: open=%s", esp_err_to_name(oe));
-        return NULL;
-    }
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "schema", PROV_SCHEMA);
-    cJSON_AddBoolToObject(root, "provisioned", false);
-    cJSON *device = cJSON_AddObjectToObject(root, "device");
-    uint8_t mac[6];
-    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
-        char id[13];
-        snprintf(id, sizeof(id), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        cJSON_AddStringToObject(device, "id", id);
-    }
-    if (oe == ESP_OK) {
-        cJSON *wifi = cJSON_AddObjectToObject(root, "wifi");
-        dump_str(h, wifi, "ssid", "wifi_ssid");
-        char pass[65];
-        size_t plen = sizeof(pass);
-        bool has_pass = nvs_get_str(h, "wifi_pass", pass, &plen) == ESP_OK && plen > 1;
-        cJSON_AddBoolToObject(wifi, "passwordSet", has_pass);
-        cJSON_ReplaceItemInObject(root, "provisioned", cJSON_CreateBool(cJSON_HasObjectItem(wifi, "ssid")));
-
-        cJSON *lk = cJSON_AddObjectToObject(root, "livekit");
-        dump_str(h, lk, "tokenServerUrl", "token_url");
-        dump_bool(h, lk, "allowInsecureHttp", "insecure_http");
-
-        // The MQTT token is a credential: report only whether it is set.
-        cJSON *ann = cJSON_AddObjectToObject(root, "announce");
-        dump_str(h, ann, "mqttUrl", "ann_mqtt_url");
-        dump_str(h, ann, "topic", "ann_topic");
-        size_t tlen = 0;
-        cJSON_AddBoolToObject(ann, "mqttTokenSet", nvs_get_str(h, "ann_mqtt_tok", NULL, &tlen) == ESP_OK && tlen > 1);
-
-        cJSON *tel = cJSON_AddObjectToObject(root, "telemetry");
-        dump_str(h, tel, "syslogIp", "syslog_ip");
-        dump_i32(h, tel, "syslogPort", "syslog_port");
-
-        dump_str(h, root, "mode", "mode");
-        cJSON *audio = cJSON_AddObjectToObject(root, "audio");
-        dump_bool(h, audio, "fullDuplex", "full_duplex");
-        dump_bool(h, audio, "fixedBeam", "fixed_beam");
-        dump_i32(h, audio, "fixedBeamAzimuthDeg", "beam_az");
-
-        // Keep profile JSON on the heap to bound provisioning task stack use.
-        size_t len = 0;
-        if (nvs_get_str(h, "profiles", NULL, &len) == ESP_OK && len > 0) {
-            char *profs = malloc(len);
-            if (profs && nvs_get_str(h, "profiles", profs, &len) == ESP_OK) {
-                cJSON *arr = cJSON_Parse(profs);
-                if (arr) cJSON_AddItemToObject(root, "profiles", arr);
-            }
-            free(profs);
-        }
-        dump_str(h, root, "activeProfile", "active_prof");
-
-        cJSON *ad = device;
-        char sec[1025];
-        size_t slen = sizeof(sec);
-        // The unit is in hand (USB): its own secret is readable here, so an
-        // operator who lost it does not have to regenerate.
-        const bool has_dev = nvs_get_str(h, "dev_secret", sec, &slen) == ESP_OK && slen > 1;
-        if (has_dev) cJSON_AddStringToObject(ad, "secret", sec);
-        cJSON_AddBoolToObject(ad, "secretSet", has_dev);
-        cJSON *sess = cJSON_AddObjectToObject(root, "session");
-        dump_i32(h, sess, "silenceTimeoutMs", "silence_ms");
-        dump_i32(h, sess, "voiceLevel", "voice_lvl");
-        nvs_close(h);
-    }
-    return root;
-}
-
-static void handle_config_get(void) {
-    atomic_store_explicit(&hold_until_ms, (uint32_t)(esp_timer_get_time() / 1000) + HOLD_AFTER_GET_MS, memory_order_release);
-    cJSON *root = config_dump();
-    if (!root) { reply("chasqui.config.err nvs_open"); return; }
-    char *s = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!s) { reply("chasqui.config.err oom"); return; }
-    size_t n = strlen(DUMP_PREFIX) + strlen(s) + 1;
-    char *line = malloc(n);
-    if (line) {
-        snprintf(line, n, "%s%s", DUMP_PREFIX, s);
-        reply(line);
-        free(line);
-    } else {
-        reply("chasqui.config.err oom");
-    }
-    cJSON_free(s);
-    ESP_LOGI(TAG, "dump sent (%u bytes); USB window held open 120 s", (unsigned)n);
-}
-
 static void handle_line(const char *line) {
-    if (strcmp(line, GET_CMD) == 0) {
-        handle_config_get();
-        return;
-    }
-    if (strncmp(line, PROFILE_PREFIX, strlen(PROFILE_PREFIX)) == 0) {
-        handle_profile_set(line + strlen(PROFILE_PREFIX));
-        return;
-    }
     if (strncmp(line, PROV_PREFIX, strlen(PROV_PREFIX)) != 0) return;
     char why[32];
-    usj_ready_for_serial_provisioning = true;
     bool ok = chasqui_provisioning_apply(line + strlen(PROV_PREFIX), why, sizeof(why));
-    usj_ready_for_serial_provisioning = false;
     if (!ok) {
         char msg[64];
         snprintf(msg, sizeof(msg), "chasqui.config.err %s", why);
@@ -593,7 +351,7 @@ static void provisioning_task(void *arg) {
     char *line = arg; // bounded PSRAM storage; never consumes internal static RAM
     size_t pos = 0;
     bool dropping = false;
-    while (!atomic_load_explicit(&stop_requested, memory_order_acquire) || chasqui_provisioning_hold()) {
+    while (!atomic_load_explicit(&stop_requested, memory_order_acquire)) {
         uint8_t byte;
         if (usb_serial_jtag_read_bytes(&byte, 1, pdMS_TO_TICKS(200)) != 1) continue;
         if (byte == '\n' || byte == '\r') {

@@ -17,11 +17,7 @@ if [[ ! -f flash_args ]]; then
     exit 1
 fi
 
-# El bridge es el único lector permitido del puerto; suéltalo mientras flasheamos.
-pkill -f tools/telemetry/bridge.py 2>/dev/null || true
-sleep 1
-
 uvx --from "esptool==4.11.0" esptool.py --chip esp32s3 -p "$PORT" -b 460800 \
     --before default_reset --after hard_reset write_flash @flash_args
 
-echo "[flash] OK. Relanza el bridge: make bridge"
+echo "[flash] OK"

@@ -1,4 +1,4 @@
-.PHONY: check fw-test fw-fmt fw-build fw-build-docker fw-flash flash protocol-test http-test installer-build installer-image bridge
+.PHONY: check fw-test fw-fmt fw-build fw-build-docker fw-flash flash protocol-test http-test
 check: fw-test sdk-test protocol-test http-test provisioning-test
 
 .PHONY: sdk-test
@@ -29,15 +29,6 @@ protocol-test:
 
 http-test:
 	tools/test_session_http.sh
-
-installer-build:
-	cd web-installer && npm ci && npm run build
-
-installer-image:
-	tools/prepare_web_installer.sh
-
-bridge:
-	uv run tools/telemetry/bridge.py
 
 .PHONY: provisioning-test
 provisioning-test:

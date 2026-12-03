@@ -5,14 +5,10 @@ dependencies:
   livekit/livekit:
     version: "0.3.10"
     override_path: "../components/livekit"
-  livekit/example_utils: "~0.2.0"
-  # Experimental direct GPT-Live (profile mode gpt_live, live_peer.c) uses
-  # esp_peer itself; same version the LiveKit component resolves.
+  # Direct GPT-Live (profile mode gpt_live, live_peer.c) uses esp_peer itself;
+  # same version the LiveKit component resolves.
   espressif/esp_peer: "~1.4.2"
   espressif/esp_codec_dev: "~1.4"
-  # USB-mic mode (CONFIG_CHASQUI_USB_MIC): TinyUSB UAC2 device — the XVF comms
-  # beam exposed to the host as a plug-and-play USB microphone.
-  espressif/usb_device_uac: "~1.2"
   # dependencies.lock cannot hold these: the component manager discards a lock
   # whose livekit override_path is relative (it cannot evaluate it while
   # loading) and re-solves to the newest releases. Pinned to the versions in the

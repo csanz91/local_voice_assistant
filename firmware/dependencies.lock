@@ -391,42 +391,6 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 0.7.1
-  espressif/tinyusb:
-    component_hash: 7f73a4159dc95325ceaa4ade5e88734c4e1f5124746a3765cf61dc6157d78798
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.0'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32p4
-    version: 0.17.0~2
-  espressif/usb_device_uac:
-    component_hash: 82945e531acffb895e886d4b417d250ce8c0d331204b2a5518e21a7f727e6340
-    dependencies:
-    - name: espressif/cmake_utilities
-      registry_url: https://components.espressif.com
-      require: private
-      version: '*'
-    - name: espressif/tinyusb
-      registry_url: https://components.espressif.com
-      require: private
-      version: ^0.17.0~2
-    - name: idf
-      require: private
-      version: '>=5.0'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32p4
-    version: 1.2.3
   espressif/usb_host_uvc:
     component_hash: f20c4e4dea50536e2e29daaf589b5f5984402284c155867daef27d6b64869f78
     dependencies:
@@ -454,22 +418,6 @@ dependencies:
     source:
       type: idf
     version: 5.4.4
-  livekit/example_utils:
-    component_hash: ff95b8f3425c8cb4aa9d3dacf9560679b0f7fc61af880f1648647468af1c3796
-    dependencies:
-    - name: espressif/ethernet_init
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: idf_version >=5.4.3,!=5.5.0,!=5.5.1 && target in [esp32p4]
-      version: 1.2.0
-    - name: idf
-      require: private
-      version: '>=5.4'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 0.2.0
   livekit/khash:
     component_hash: 54bb18f2b0b44fdb6d30eca8ee1bbd0e9094086e46226917e83220dde4ce65ca
     dependencies: []
@@ -558,14 +506,12 @@ direct_dependencies:
 - espressif/esp_peer
 - espressif/esp_sccb_intf
 - espressif/esp_websocket_client
-- espressif/usb_device_uac
 - idf
-- livekit/example_utils
 - livekit/khash
 - livekit/livekit
 - livekit/nanopb
 - tempotian/av_render
 - tempotian/media_lib_sal
-manifest_hash: 4ba8031a9c4b62a3513a3bac9bd91fc73aeb9dace8ea1615a8ec4e209982cd8e
+manifest_hash: 2c6fbaaae95823de7f345075af227e869a691137d1788bfa098a98669e169460
 target: esp32s3
 version: 2.0.0
