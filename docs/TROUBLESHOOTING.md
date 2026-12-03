@@ -1,4 +1,4 @@
-# Sebastian — Debugging Playbook
+# Chasqui — Debugging Playbook
 
 ## Incidencias contrastadas en septiembre de 2026
 
@@ -22,7 +22,7 @@ a RIGHT/BVC, modelo OpenAI, rutas temporales y despacho manual corresponden a es
 etapa. El código y [ARCHITECTURE.md](ARCHITECTURE.md) describen el recorrido vigente;
 la hipótesis inicial de FAR_EXTGAIN se corrige en [AEC.md](AEC.md).
 
-A distilled **symptom → root cause → solution** reference from a real, long debugging session of the Sebastian voice speaker (ReSpeaker XVF3800 + XIAO ESP32-S3, Zig firmware, LiveKit + OpenAI Realtime agent).
+A distilled **symptom → root cause → solution** reference from a real, long debugging session of the Chasqui voice speaker (ReSpeaker XVF3800 + XIAO ESP32-S3, Zig firmware, LiveKit + OpenAI Realtime agent).
 
 ## Golden Rule
 
@@ -139,7 +139,7 @@ When something fails, **prioritize the datasheet and direct measurement over gue
 
 **Root cause:** the agent only auto-dispatches to a **new** room.
 
-**Solution:** `lk room delete sebastian`, then reset the device to join a fresh room; confirm that `lk room list` shows 2 participants.
+**Solution:** `lk room delete chasqui`, then reset the device to join a fresh room; confirm that `lk room list` shows 2 participants.
 
 ---
 
@@ -149,4 +149,4 @@ When something fails, **prioritize the datasheet and direct measurement over gue
 
 **Root cause:** audio **levels** (RMS/peak) are not **intelligibility**.
 
-**Solution:** the agent records the received mic in `/tmp/sebastian_rx.wav` — **LISTEN TO IT** with `afplay` and calculate an approximate spectrum (energy per frequency). For example, a "tinny" voice shows almost no energy above ~2 kHz.
+**Solution:** the agent records the received mic in `/tmp/chasqui_rx.wav` — **LISTEN TO IT** with `afplay` and calculate an approximate spectrum (energy per frequency). For example, a "tinny" voice shows almost no energy above ~2 kHz.

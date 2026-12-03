@@ -73,10 +73,10 @@ static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
-bool sebastian_announce_start(void) {
+bool chasqui_announce_start(void) {
     if (client) return true;
-    if (!sebastian_get_announce_config(mqtt_url, sizeof(mqtt_url), mqtt_token, sizeof(mqtt_token), topic,
-                                       sizeof(topic))) {
+    if (!chasqui_get_announce_config(mqtt_url, sizeof(mqtt_url), mqtt_token, sizeof(mqtt_token), topic,
+                                     sizeof(topic))) {
         ESP_LOGI(TAG, "not provisioned; spoken reminders off");
         return false;
     }
@@ -127,18 +127,18 @@ static bool take_pending(char out[CLIP_ID_LEN + 1]) {
 // .../device-announcements/{id}.
 static bool clip_url(const char *clip, char *out, size_t out_size) {
     static char endpoint[256];
-    if (!sebastian_get_token_url(endpoint, sizeof(endpoint))) return false;
+    if (!chasqui_get_token_url(endpoint, sizeof(endpoint))) return false;
     const char *slash = strrchr(endpoint, '/');
     if (!slash) return false;
     const int n = snprintf(out, out_size, "%.*sdevice-announcements/%s", (int)(slash - endpoint + 1), endpoint, clip);
-    return n > 0 && (size_t)n < out_size && session_url_valid(out, false, sebastian_cfg_get_bool("insecure_http", false));
+    return n > 0 && (size_t)n < out_size && session_url_valid(out, false, chasqui_cfg_get_bool("insecure_http", false));
 }
 
 // Returns a PSRAM buffer the caller frees, or NULL.
 static int16_t *download(const char *url, size_t *samples) {
     static char secret[1025];
     static char authorization[1032];
-    if (!sebastian_get_device_secret(secret, sizeof(secret)) || !session_secret_valid(secret)) return NULL;
+    if (!chasqui_get_device_secret(secret, sizeof(secret)) || !session_secret_valid(secret)) return NULL;
     snprintf(authorization, sizeof(authorization), "Bearer %s", secret);
     const esp_http_client_config_t config = {
         .url = url,
@@ -176,7 +176,7 @@ fail:
     return NULL;
 }
 
-bool sebastian_speaker_ensure_enabled(i2s_chan_handle_t tx) {
+bool chasqui_speaker_ensure_enabled(i2s_chan_handle_t tx) {
     // End-of-session av_render_reset() -> esp_codec_dev_close() disables i2s_tx;
     // re-enable it here so announcements and wake chimes still play after a voice call.
     i2s_chan_info_t info = {0};
@@ -190,7 +190,7 @@ bool sebastian_speaker_ensure_enabled(i2s_chan_handle_t tx) {
 // The speaker bus is 48 kHz, 32-bit stereo (board.zig): widen each sample,
 // scaled to VOLUME_PERCENT, and send it to both slots, as the boot tone probe does.
 static void play(i2s_chan_handle_t tx, const int16_t *pcm, size_t samples) {
-    if (!sebastian_speaker_ensure_enabled(tx)) return;
+    if (!chasqui_speaker_ensure_enabled(tx)) return;
     static int32_t frames[PLAY_FRAMES * 2];
     for (size_t at = 0; at < samples; at += PLAY_FRAMES) {
         const size_t count = samples - at < PLAY_FRAMES ? samples - at : PLAY_FRAMES;
@@ -203,7 +203,7 @@ static void play(i2s_chan_handle_t tx, const int16_t *pcm, size_t samples) {
     }
 }
 
-bool sebastian_announce_poll(i2s_chan_handle_t tx) {
+bool chasqui_announce_poll(i2s_chan_handle_t tx) {
     char clip[CLIP_ID_LEN + 1];
     if (!client || !take_pending(clip)) return false;
     static char url[320];

@@ -29,7 +29,7 @@ static const char *TAG = "live_peer";
 #define OFFER_TIMEOUT_MS 10000
 #define CLOSE_ACK_TIMEOUT_MS 5000
 #define SEND_INTERVAL_MS 20
-#define ANSWER_CAP (SEBASTIAN_LIVE_BODY_MAX)
+#define ANSWER_CAP (CHASQUI_LIVE_BODY_MAX)
 
 #define BIT_OFFER (1 << 0)
 #define BIT_PEER_EXIT (1 << 1)
@@ -105,7 +105,7 @@ static int on_state(esp_peer_state_t state, void *ctx) {
 static int on_msg(esp_peer_msg_t *msg, void *ctx) {
     (void)ctx;
     if (msg->type != ESP_PEER_MSG_TYPE_SDP || !msg->data || msg->size <= 0) return 0;
-    if (msg->size > SEBASTIAN_LIVE_SDP_MAX || g.offer[0]) {
+    if (msg->size > CHASQUI_LIVE_SDP_MAX || g.offer[0]) {
         ESP_LOGE(TAG, "unexpected SDP (%d bytes)", msg->size);
         return 0;
     }
@@ -279,7 +279,7 @@ int live_peer_open(void *capturer, void *renderer, const char *endpoint, const c
     g.on_event = on_event;
     g.audio_filter = audio_filter;
     g.ctx = ctx;
-    g.offer = psram(SEBASTIAN_LIVE_SDP_MAX + 1);
+    g.offer = psram(CHASQUI_LIVE_SDP_MAX + 1);
     g.answer = psram(ANSWER_CAP + 1);
     media_lib_event_group_create(&g.events);
     if (!g.offer || !g.answer || !g.events) {
@@ -345,8 +345,8 @@ int live_peer_open(void *capturer, void *renderer, const char *endpoint, const c
     }
     const int64_t t_offer = esp_timer_get_time();
     char conversation[64] = "";
-    const int rc = sebastian_live_session_create(endpoint, secret, g.offer, g.answer, ANSWER_CAP + 1,
-                                                 conversation, sizeof(conversation));
+    const int rc = chasqui_live_session_create(endpoint, secret, g.offer, g.answer, ANSWER_CAP + 1,
+                                               conversation, sizeof(conversation));
     const int64_t t_answer = esp_timer_get_time();
     if (rc != 0) {
         ESP_LOGW(TAG, "live session request failed: %d", rc);

@@ -1,16 +1,16 @@
 # USB microphone mode (profile `mode: usb_mic`)
 
-Boot mode that turns Sebastian into a **plug-and-play USB microphone**:
+Boot mode that turns Chasqui into a **plug-and-play USB microphone**:
 the XVF3800 comms beam (adaptive beamforming + NS + de-reverb + limiter)
 exposed to the host as a standard **USB Audio Class** device — 48 kHz mono
 16-bit. No wake word, no LiveKit; plug it into any computer and it shows up as
-**"Sebastian Mic"**. Optional WiFi carries syslog diagnostics only (modem sleep
+**"Chasqui Mic"**. Optional WiFi carries syslog diagnostics only (modem sleep
 on); provision `wifi: false` in the profile for a fully offline microphone.
 
 Which mode boots is a **provisioning decision**, not a build flag: one binary
 carries both the LiveKit agent and this mode, selected by the active NVS
 profile (see `PROFILES.md` — boot selector on the ring, or
-`sebastian.profile.set` over serial).
+`chasqui.profile.set` over serial).
 
 Validated on macOS (2026-07-25): enumerates over the XIAO's USB-C, CoreAudio
 registers a 1-channel 48 kHz USB input, clean capture with no micro-cuts.
@@ -61,7 +61,7 @@ El script consume los artefactos del contenedor. Ver
 [BUILD_AND_RUN.md](BUILD_AND_RUN.md) para versiones y elección del puerto.
 
 The binary carries both modes; a fresh unit boots the `agente` profile.
-Switch with the boot selector or `sebastian.profile.set` (see `PROFILES.md`).
+Switch with the boot selector or `chasqui.profile.set` (see `PROFILES.md`).
 
 ## Reflashing a unit that runs in USB-mic mode
 
@@ -83,7 +83,7 @@ El botón RESET de la placa ReSpeaker resetea el XVF, no el ESP32.
 - Content is voice-band (~8.5 kHz rolloff): inherent to the XVF comms path —
   it is a speech mic, not a music interface.
 - Speaker interface is **disabled by design** (`CONFIG_UAC_SPEAKER_CHANNEL_NUM=0`).
-  Enabling it and wiring `output_cb` into the render path would make Sebastian a
+  Enabling it and wiring `output_cb` into the render path would make Chasqui a
   full USB **speakerphone** with hardware AEC (the far-end reference already
   reaches the XVF over I2S TX) — natural next step, needs the fixed-beam vs
   tracking trade-off revisited.

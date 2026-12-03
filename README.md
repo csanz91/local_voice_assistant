@@ -1,4 +1,4 @@
-# Sebastian ESP32 voice firmware
+# Chasqui ESP32 voice firmware
 
 Reusable firmware for the Seeed ReSpeaker XVF3800 + XIAO ESP32-S3. It retains
 local wake word activation ("ok chaski"), XVF DSP/AEC, Opus/LiveKit audio, bounded pre-roll,

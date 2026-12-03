@@ -51,7 +51,7 @@ PORT=/dev/ttyACM0 make fw-flash
 
 If necessary hold BOOT, tap RESET, release BOOT to enter download mode. After
 normal boot the USB peripheral becomes a UAC microphone; serial provisioning
-is available for the first 5 seconds. `sebastian.config.get` extends the window
+is available for the first 5 seconds. `chasqui.config.get` extends the window
 to 120 seconds. Unplug/replug to reopen serial. XVF firmware family conversion
 and I2C/audio diagnostics are covered in [XVF3800](XVF3800.md) and
 [TROUBLESHOOTING](TROUBLESHOOTING.md).
@@ -77,7 +77,7 @@ Provision at least:
 
 ```json
 {
-  "schema": "sebastian.config.v1",
+  "schema": "chasqui.config.v1",
   "wifi": {"ssid": "YOUR_WIFI", "password": "YOUR_WIFI_PASSWORD"},
   "livekit": {
     "tokenServerUrl": "https://api.example.test/api/v2/device-voice-session",

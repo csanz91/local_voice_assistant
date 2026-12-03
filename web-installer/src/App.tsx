@@ -159,7 +159,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "sebastian-config.json";
+    a.download = "chasqui-config.json";
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -252,7 +252,7 @@ export default function App() {
           <div className="grid gap-5">
             <Eyebrow>ReSpeaker XVF3800 + XIAO ESP32-S3</Eyebrow>
             <h1 className="font-serif text-[clamp(34px,5vw,52px)] font-medium leading-[1.03] text-fg">
-              Install Sebastian from your browser
+              Install Chasqui from your browser
             </h1>
             <p className="max-w-xl text-[17px] leading-relaxed text-fg-muted">
               Connect via USB in Chrome, Edge, Opera, or Brave and follow three steps. The binary
@@ -415,7 +415,7 @@ function JsonToolbar({
       <a href="./" className="flex items-center gap-2.5 text-fg" aria-label="Firmware installer">
         <Bolt className="size-7 text-brand" />
         <span className="hidden text-sm font-semibold tracking-tight text-fg-soft sm:block">
-          Sebastian Installer
+          Chasqui Installer
         </span>
       </a>
       <div className="ml-auto flex items-center gap-1.5 rounded-xl border border-line bg-white/[0.03] p-1">
@@ -491,8 +491,8 @@ function Notes() {
   const items = [
     "The firmware is a factory image: WiFi and the full session endpoint live in NVS, not in the binary. They are injected via Web Serial in step 3.",
     "The board only listens on USB during the first 5 s after power-up (then the USB becomes the microphone interface). Plug it in and click within that window; after a reset or a crash, re-plug it.",
-    "Load from device asks the firmware for the stored config (sebastian.config.get) and keeps the port open for 2 minutes so you can edit and send on the same connection. The WiFi password is never returned. A separate private pairing panel lets you explicitly reveal or copy the device credential read over USB.",
-    "When accepting the config, the firmware responds sebastian.config.ok and restarts itself to connect.",
+    "Load from device asks the firmware for the stored config (chasqui.config.get) and keeps the port open for 2 minutes so you can edit and send on the same connection. The WiFi password is never returned. A separate private pairing panel lets you explicitly reveal or copy the device credential read over USB.",
+    "When accepting the config, the firmware responds chasqui.config.ok and restarts itself to connect.",
     "The installer uses separate bootloader, partition table and app parts. Leave Erase device unchecked to preserve WiFi, credentials and profiles.",
     "If the serial connection fails, close any open monitor/bridge/esptool and retry.",
   ];

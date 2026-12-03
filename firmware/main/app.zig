@@ -1,4 +1,4 @@
-//! Sebastian firmware entry point.
+//! Chasqui firmware entry point.
 //!
 //! Boot → board bring-up → XVF DFU → codec init → audio pipeline → WiFi/SNTP →
 //! load wake word model → idle detection loop.
@@ -43,7 +43,7 @@ comptime {
     _ = @import("wifi.zig");
 }
 
-const log = std.log.scoped(.sebastian);
+const log = std.log.scoped(.chasqui);
 
 // Session timing constants + the pure keepalive/silence logic live in
 // core/session_core.zig; the session choreography (thresholds, phases, retry
@@ -255,7 +255,7 @@ var wake_drain = device_voice.Drain{};
 // Session task only. Every new request starts its own elapsed-time origin.
 var wake_drain_started_us: i64 = 0;
 
-extern fn sebastian_wake_result(bytes: [*]const u8, size: usize, request: [*:0]const u8) c_int;
+extern fn chasqui_wake_result(bytes: [*]const u8, size: usize, request: [*:0]const u8) c_int;
 fn currentCallback(ctx: ?*anyopaque) bool {
     const generation = active_generation.load(.acquire);
     return device_voice.currentSession(generation, @intFromPtr(ctx));
@@ -373,7 +373,7 @@ fn onDataReceived(data: *const c.livekit_data_received_t, ctx: ?*anyopaque) call
     var expected_buf: [65]u8 = undefined;
     const sequence = wake_counter.load(.monotonic);
     const expected = std.fmt.bufPrintZ(&expected_buf, "{d}-{d}", .{ @intFromPtr(ctx), sequence }) catch return;
-    const result = sebastian_wake_result(bytes, data.payload.size, expected);
+    const result = chasqui_wake_result(bytes, data.payload.size, expected);
     if (result != 0) pushEvent(.{ .wake_result = .{ .sequence = sequence, .outcome = switch (result) {
         1 => .accepted,
         -1 => .policy,
@@ -449,7 +449,7 @@ fn liveAgentState(render_peak_now: u32) ?reducer.AgentState {
 
 fn connectNetwork() AppError!void {
     // NVS-provisioned WiFi; factory images contain no credentials.
-    if (!c.sebastian_net_connect()) return error.NetworkConnectFailed;
+    if (!c.chasqui_net_connect()) return error.NetworkConnectFailed;
     try requireEspOk(c.esp_wifi_set_ps(c.WIFI_PS_NONE), error.WifiPowerSaveFailed);
     startSntp();
 }
@@ -690,7 +690,7 @@ fn writeChimeTone(freq_hz: f32, duration_ms: u32, amp: f32) void {
 
 fn playWakeConfirmationChime() void {
     const tx = board.i2sTx() orelse return;
-    if (!c.sebastian_speaker_ensure_enabled(tx)) return;
+    if (!c.chasqui_speaker_ensure_enabled(tx)) return;
     // Short two-note ascending chime (E5 -> A5) with smooth fade-in/fade-out.
     writeChimeTone(659.25, 80, CHIME_AMP);
     writeChimeTone(880.0, 140, CHIME_AMP);
@@ -712,7 +712,7 @@ fn waitForWakeWord() void {
         };
         // Spoken reminder from IoTCloud (announce.c): only here, while idle,
         // so it never shares the speaker with a session.
-        _ = c.sebastian_announce_poll(board.i2sTx());
+        _ = c.chasqui_announce_poll(board.i2sTx());
         c.vTaskDelay(arbiter_core.TICK_MS);
     }
     // Rare race: detection latched in the same tick the mic went to USB.
@@ -1066,8 +1066,8 @@ export fn app_main() callconv(.c) void {
     };
 
     // Serial provisioning receiver, first thing: the window below is the only
-    // moment sebastian.config.v1 / sebastian.profile.set can arrive over USB.
-    c.sebastian_provisioning_start();
+    // moment chasqui.config.v1 / chasqui.profile.set can arrive over USB.
+    c.chasqui_provisioning_start();
     const boot_us = c.esp_timer_get_time();
 
     // Config layering: legacy NVS keys / compiled defaults first (cfg.load),
@@ -1107,12 +1107,12 @@ export fn app_main() callconv(.c) void {
     if (elapsed < USB_PROVISION_WINDOW_MS) c.vTaskDelay(USB_PROVISION_WINDOW_MS - elapsed);
     // The installer's "load from device" holds the window so the edited config
     // can come back on the same port (provisioning.c, 120 s after each get).
-    if (c.sebastian_provisioning_hold()) {
+    if (c.chasqui_provisioning_hold()) {
         log.info("USB-serial window held open by the installer", .{});
-        while (c.sebastian_provisioning_hold()) c.vTaskDelay(100);
+        while (c.chasqui_provisioning_hold()) c.vTaskDelay(100);
         log.info("USB-serial window released", .{});
     }
-    c.sebastian_provisioning_stop();
+    c.chasqui_provisioning_stop();
 
     switch (profile.activeMode()) {
         .usb_mic => {
@@ -1169,12 +1169,12 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
     // Network is up: start mirroring logs to the remote syslog server, so the
     // device's serial output reaches Loki even though nothing reads its UART in
     // prod (power + WiFi only). No-op if syslog_ip is unprovisioned.
-    c.sebastian_syslog_start();
+    c.chasqui_syslog_start();
     logResetReason();
     // Generate the DTLS certificate once, off the wake-to-answer path.
     if (transport == .gpt_live) c.live_peer_prepare();
-    c.sebastian_coredump_report();
-    _ = c.sebastian_announce_start(); // no-op until provisioned
+    c.chasqui_coredump_report();
+    _ = c.chasqui_announce_start(); // no-op until provisioned
 
     if (wakeword.init()) {
         health.ww = true;

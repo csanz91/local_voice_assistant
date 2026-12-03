@@ -5,7 +5,7 @@
 # ///
 """Disposable native client for the experimental direct GPT-Live path (profile mode gpt_live).
 
-Does what live_peer.c + sebastian_live_session_create do on the device: one
+Does what live_peer.c + chasqui_live_session_create do on the device: one
 WebRTC peer, a full (non-trickle) SDP offer POSTed as {"sdp": ...} to the
 device session endpoint with the device Bearer, Opus mic audio out, remote
 audio in, JSON events on "oai-events", and a graceful session.close.

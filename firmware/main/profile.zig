@@ -42,19 +42,19 @@ comptime {
     std.debug.assert(@offsetOf(CProfile, "telemetry") == 33);
 }
 
-extern fn sebastian_profiles_load(out: [*]CProfile, max: c_int) c_int;
-extern fn sebastian_profiles_active_index(list: [*]const CProfile, count: c_int) c_int;
-extern fn sebastian_profiles_set_active(name: [*:0]const u8) bool;
-extern fn sebastian_boot_note_start() i32;
-extern fn sebastian_boot_note_ok() void;
+extern fn chasqui_profiles_load(out: [*]CProfile, max: c_int) c_int;
+extern fn chasqui_profiles_active_index(list: [*]const CProfile, count: c_int) c_int;
+extern fn chasqui_profiles_set_active(name: [*:0]const u8) bool;
+extern fn chasqui_boot_note_start() i32;
+extern fn chasqui_boot_note_ok() void;
 
 pub var list: [MAX]CProfile = undefined;
 pub var count: usize = 0;
 pub var active: usize = 0;
 
 pub fn load() void {
-    count = @intCast(@max(0, sebastian_profiles_load(&list, MAX)));
-    active = @intCast(@max(0, sebastian_profiles_active_index(&list, @intCast(count))));
+    count = @intCast(@max(0, chasqui_profiles_load(&list, MAX)));
+    active = @intCast(@max(0, chasqui_profiles_active_index(&list, @intCast(count))));
     if (active >= count) active = 0;
     log.info("{d} profile(s), active: {s} (mode={s})", .{
         count, nameOf(active), @tagName(activeMode()),
@@ -101,7 +101,7 @@ pub fn applyActive() void {
 pub fn selectByIndex(index: usize) void {
     if (index >= count) return;
     const raw: [*:0]const u8 = @ptrCast(&list[index].name);
-    if (!sebastian_profiles_set_active(raw)) {
+    if (!chasqui_profiles_set_active(raw)) {
         log.err("could not persist profile '{s}' — continuing unselected", .{nameOf(index)});
         return;
     }
@@ -127,9 +127,9 @@ pub fn forceAgentFallback() void {
 }
 
 pub fn bootNoteStart() i32 {
-    return sebastian_boot_note_start();
+    return chasqui_boot_note_start();
 }
 
 pub fn bootNoteOk() void {
-    sebastian_boot_note_ok();
+    chasqui_boot_note_ok();
 }

@@ -15,7 +15,7 @@ static bool complete, insecure, initialized, closed, cleaned, content_type_set, 
 struct mock_client { size_t pos; };
 static struct mock_client mock;
 
-bool sebastian_cfg_get_bool(const char *key, bool fallback) { (void)fallback; assert(!strcmp(key,"insecure_http")); return insecure; }
+bool chasqui_cfg_get_bool(const char *key, bool fallback) { (void)fallback; assert(!strcmp(key,"insecure_http")); return insecure; }
 int esp_crt_bundle_attach(void *p) { (void)p; return 0; }
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *cfg) {
     assert(!strcmp(cfg->url, endpoint)); // full path AND query survive untouched
@@ -55,7 +55,7 @@ static void reset(const char *body) {
 }
 static int run(void) {
     char url[256]="stale", token[1280]="stale", room[128]="stale";
-    int rc=sebastian_session_create(endpoint,"aabbcc001122","test-device-secret",url,sizeof(url),token,sizeof(token),room,sizeof(room));
+    int rc=chasqui_session_create(endpoint,"aabbcc001122","test-device-secret",url,sizeof(url),token,sizeof(token),room,sizeof(room));
     if (initialized) assert(closed && cleaned);
     if (rc) assert(!url[0] && !token[0] && !room[0]);
     else assert(url[0] && token[0] && room[0]);
@@ -92,18 +92,18 @@ int main(void) {
     reset(ok); response_len=10; assert(run()==-5);
     assert(!session_secret_valid("header\r\ninjection"));
     const char *accepted="{\"version\":2,\"request_id\":\"1-2\",\"status\":\"accepted\",\"reason\":\"interrupted\"}";
-    assert(sebastian_wake_result((const unsigned char *)accepted,strlen(accepted),"1-2")==1);
-    assert(sebastian_wake_result((const unsigned char *)accepted,strlen(accepted),"2-2")==0);
+    assert(chasqui_wake_result((const unsigned char *)accepted,strlen(accepted),"1-2")==1);
+    assert(chasqui_wake_result((const unsigned char *)accepted,strlen(accepted),"2-2")==0);
     const char *rejected="{\"version\":2,\"request_id\":\"1-2\",\"status\":\"rejected\",\"reason\":\"policy\"}";
-    assert(sebastian_wake_result((const unsigned char *)rejected,strlen(rejected),"1-2")==-1);
+    assert(chasqui_wake_result((const unsigned char *)rejected,strlen(rejected),"1-2")==-1);
     const char *failures[] = {"invalid", "not_ready", "timeout"};
     for (size_t i = 0; i < 3; i++) {
         char outcome[128];
         snprintf(outcome, sizeof(outcome), "{\"version\":2,\"request_id\":\"1-2\",\"status\":\"rejected\",\"reason\":\"%s\"}", failures[i]);
-        assert(sebastian_wake_result((const unsigned char *)outcome, strlen(outcome), "1-2") == -2);
+        assert(chasqui_wake_result((const unsigned char *)outcome, strlen(outcome), "1-2") == -2);
     }
     const char *invalid="{\"version\":2,\"request_id\":\"1-2\",\"status\":\"accepted\",\"reason\":\"policy\"}";
-    assert(sebastian_wake_result((const unsigned char *)invalid,strlen(invalid),"1-2")==0);
-    assert(sebastian_wake_result((const unsigned char *)accepted,strlen(accepted)-1,"1-2")==0);
+    assert(chasqui_wake_result((const unsigned char *)invalid,strlen(invalid),"1-2")==0);
+    assert(chasqui_wake_result((const unsigned char *)accepted,strlen(accepted)-1,"1-2")==0);
     puts("session_http: full endpoint, auth, TLS/redirect policy, dev opt-in, status, bounds and malformed/truncated response tests passed");
 }

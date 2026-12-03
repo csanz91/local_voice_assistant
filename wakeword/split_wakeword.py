@@ -4,7 +4,7 @@
 # ///
 """Split one recorded session (the same phrase said many times) into clips.
 
-Record a session through "Sebastian Mic" (QuickTime .m4a or any WAV), saying
+Record a session through "Chasqui Mic" (QuickTime .m4a or any WAV), saying
 the phrase with a 3-4 s pause between takes (at least 2 s), then:
 
     uv run wakeword/split_wakeword.py session.m4a --label oye_chaski_1m \

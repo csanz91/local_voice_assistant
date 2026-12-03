@@ -14,12 +14,12 @@
 
 static const char *TAG = "session_http";
 
-int sebastian_session_create(const char *endpoint, const char *device_id, const char *secret,
-                            char *url_out, size_t url_size, char *token_out, size_t token_size,
-                            char *room_out, size_t room_size) {
+int chasqui_session_create(const char *endpoint, const char *device_id, const char *secret,
+                           char *url_out, size_t url_size, char *token_out, size_t token_size,
+                           char *room_out, size_t room_size) {
     if (!url_out || !token_out || !room_out || !url_size || !token_size || !room_size) return -1;
     url_out[0] = token_out[0] = room_out[0] = '\0';
-    const bool insecure = sebastian_cfg_get_bool("insecure_http", false);
+    const bool insecure = chasqui_cfg_get_bool("insecure_http", false);
     if (!session_url_valid(endpoint, false, insecure) || !session_secret_valid(secret) ||
         !device_id || strlen(device_id) != 12 || strspn(device_id, "0123456789abcdef") != 12) return -6;
     esp_http_client_config_t config = {
@@ -103,7 +103,7 @@ static void *live_alloc(size_t size) {
 #endif
 }
 
-size_t sebastian_json_quote(const char *in, char *out, size_t out_size) {
+size_t chasqui_json_quote(const char *in, char *out, size_t out_size) {
     if (!in || !out || out_size < 3) return 0;
     size_t used = 0;
     out[used++] = '"';
@@ -131,27 +131,27 @@ size_t sebastian_json_quote(const char *in, char *out, size_t out_size) {
     return used;
 }
 
-int sebastian_live_session_create(const char *endpoint, const char *secret, const char *offer,
-                                  char *answer_out, size_t answer_size, char *conv_out, size_t conv_size) {
+int chasqui_live_session_create(const char *endpoint, const char *secret, const char *offer,
+                                char *answer_out, size_t answer_size, char *conv_out, size_t conv_size) {
     if (!answer_out || !answer_size || !offer || !offer[0]) return -1;
     answer_out[0] = '\0';
     if (conv_out && conv_size) conv_out[0] = '\0';
-    const bool insecure = sebastian_cfg_get_bool("insecure_http", false);
+    const bool insecure = chasqui_cfg_get_bool("insecure_http", false);
     if (!session_url_valid(endpoint, false, insecure) || !session_secret_valid(secret)) return -6;
     const size_t offer_len = strlen(offer);
-    if (offer_len > SEBASTIAN_LIVE_SDP_MAX) return -6;
+    if (offer_len > CHASQUI_LIVE_SDP_MAX) return -6;
 
     // {"sdp":"<escaped>"}: escaping CR/LF at most doubles the offer.
     const size_t request_cap = offer_len * 2 + 16;
     char *request = live_alloc(request_cap);
-    char *body = live_alloc(SEBASTIAN_LIVE_BODY_MAX + 1);
+    char *body = live_alloc(CHASQUI_LIVE_BODY_MAX + 1);
     char *authorization = live_alloc(1032);
     esp_http_client_handle_t client = NULL;
     cJSON *root = NULL;
     int result = -1;
     if (!request || !body || !authorization) goto cleanup;
     memcpy(request, "{\"sdp\":", 7);
-    const size_t quoted = sebastian_json_quote(offer, request + 7, request_cap - 8);
+    const size_t quoted = chasqui_json_quote(offer, request + 7, request_cap - 8);
     if (!quoted) { result = -6; goto cleanup; }
     request[7 + quoted] = '}';
     request[8 + quoted] = '\0';
@@ -182,8 +182,8 @@ int sebastian_live_session_create(const char *endpoint, const char *secret, cons
         goto cleanup;
     }
     size_t used = 0;
-    while (used < SEBASTIAN_LIVE_BODY_MAX) {
-        const int n = esp_http_client_read(client, body + used, SEBASTIAN_LIVE_BODY_MAX - used);
+    while (used < CHASQUI_LIVE_BODY_MAX) {
+        const int n = esp_http_client_read(client, body + used, CHASQUI_LIVE_BODY_MAX - used);
         if (n < 0) { result = -4; goto cleanup; }
         if (!n) break;
         used += n;
@@ -228,7 +228,7 @@ cleanup:
 
 // Strict request correlation; transport sender authentication is done by the
 // firmware before parsing. ACK means API result, never RTP/hardware drain.
-int sebastian_wake_result(const unsigned char *bytes, size_t size, const char *request) {
+int chasqui_wake_result(const unsigned char *bytes, size_t size, const char *request) {
     if (!bytes || !size || size > 512 || !request || memchr(bytes, 0, size)) return 0;
     char json[513];
     memcpy(json, bytes, size); json[size] = 0;

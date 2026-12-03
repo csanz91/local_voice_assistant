@@ -49,4 +49,4 @@ fails, unplug/replug the board; the ReSpeaker RESET button resets the XVF chip.
 The ESP32 installer does not perform the XMOS USB-to-I2S firmware-family switch
 needed on a new XVF3800 board. Follow the repository hardware instructions first.
 See [PROVISIONING.md](PROVISIONING.md) and
-[sebastian-config.schema.json](sebastian-config.schema.json) for the wire format.
+[chasqui-config.schema.json](chasqui-config.schema.json) for the wire format.

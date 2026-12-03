@@ -1,4 +1,4 @@
-//! Wake word detection task for Sebastian.
+//! Wake word detection task for Chasqui.
 //!
 //! Embeds the active wake word model (ACTIVE below: ok_chaski.tflite, 135KB)
 //! and runs the microWakeWord streaming CNN

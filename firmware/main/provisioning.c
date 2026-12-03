@@ -1,8 +1,8 @@
 // Serial provisioning + NVS-backed WiFi for the web installer (docs/installer).
 //
 // The web installer flashes a factory image and then sends one line over Web
-// Serial:  "sebastian.config.v1 {json}\n". This receiver stores the WiFi creds
-// in NVS and restarts; on the next boot sebastian_net_connect() uses them. If
+// Serial:  "chasqui.config.v1 {json}\n". This receiver stores the WiFi creds
+// in NVS and restarts; on the next boot chasqui_net_connect() uses them. If
 // NVS credentials are configured locally; factory images contain no secrets.
 //
 // The esp_wifi/nvs/cJSON/usb_serial_jtag APIs are far easier in C than through
@@ -37,16 +37,16 @@
 
 static const char *TAG = "provisioning";
 
-void sebastian_wifi_begin(bool trial);
-void sebastian_wifi_got_ip(void);
-int32_t sebastian_wifi_next_attempt_ms(void);
+void chasqui_wifi_begin(bool trial);
+void chasqui_wifi_got_ip(void);
+int32_t chasqui_wifi_next_attempt_ms(void);
 
-#define NVS_NS "sebastian"
-#define PROV_PREFIX "sebastian.config.v1 "
-#define PROV_SCHEMA SEBASTIAN_PROVISIONING_SCHEMA
-#define PROFILE_PREFIX "sebastian.profile.set "
-#define GET_CMD "sebastian.config.get"
-#define DUMP_PREFIX "sebastian.config.dump "
+#define NVS_NS "chasqui"
+#define PROV_PREFIX "chasqui.config.v1 "
+#define PROV_SCHEMA CHASQUI_PROVISIONING_SCHEMA
+#define PROFILE_PREFIX "chasqui.profile.set "
+#define GET_CMD "chasqui.config.get"
+#define DUMP_PREFIX "chasqui.config.dump "
 // A config.get keeps the USB-serial window open this long so the installer can
 // show the stored config, let the operator edit it and send it back on the same
 // port (see app.zig: the window normally closes 5 s after boot).
@@ -64,7 +64,7 @@ static TaskHandle_t receiver_task;
 static atomic_bool stop_requested;
 static atomic_bool receiver_stopped;
 
-bool sebastian_provisioning_hold(void) {
+bool chasqui_provisioning_hold(void) {
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     return (int32_t)(atomic_load_explicit(&hold_until_ms, memory_order_acquire) - now) > 0;
 }
@@ -116,13 +116,13 @@ static bool load_wifi_creds(char *ssid, size_t ssid_sz, char *pass, size_t pass_
 }
 
 // Token-server URL, provisioned (token.zig reads it here). NVS only, no default.
-bool sebastian_get_token_url(char *out, size_t out_size) {
+bool chasqui_get_token_url(char *out, size_t out_size) {
     return nvs_read_str("token_url", out, out_size);
 }
 
 // ── Runtime config, provisioned (config.zig::load reads these at boot). Missing
 //    key → the supplied default, so an unprovisioned unit keeps config.zig's. ──
-bool sebastian_cfg_get_bool(const char *key, bool def) {
+bool chasqui_cfg_get_bool(const char *key, bool def) {
     nvs_ensure_init(); // may run before net_connect; nvs_flash_init is idempotent
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return def;
@@ -132,7 +132,7 @@ bool sebastian_cfg_get_bool(const char *key, bool def) {
     return err == ESP_OK ? (v != 0) : def;
 }
 
-int32_t sebastian_cfg_get_i32(const char *key, int32_t def) {
+int32_t chasqui_cfg_get_i32(const char *key, int32_t def) {
     nvs_ensure_init();
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return def;
@@ -170,13 +170,13 @@ static void ip_event_handler(void *arg, esp_event_base_t base, int32_t id, void 
     ESP_LOGI(TAG, "Connected: ip=" IPSTR ", gw=" IPSTR,
              IP2STR(&event->ip_info.ip), IP2STR(&event->ip_info.gw));
     report_back_online();
-    sebastian_wifi_got_ip();
+    chasqui_wifi_got_ip();
     xEventGroupSetBits(net_events, NET_CONNECTED);
 }
 
 static void schedule_next_attempt(int reason) {
     note_offline(reason);
-    const int32_t pause_ms = sebastian_wifi_next_attempt_ms();
+    const int32_t pause_ms = chasqui_wifi_next_attempt_ms();
     if (pause_ms < 0) {
         ESP_LOGE(TAG, "Unable to establish connection (reason=%d)", reason);
         xEventGroupSetBits(net_events, NET_FAILED);
@@ -220,7 +220,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 #define WIFI_TRIAL_MS (120 * 1000)
 
 static bool wifi_trial_pending(void) {
-    return sebastian_cfg_get_bool("wifi_trial", false);
+    return chasqui_cfg_get_bool("wifi_trial", false);
 }
 
 static void wifi_trial_settle(bool success) {
@@ -245,13 +245,13 @@ static void wifi_trial_settle(bool success) {
 }
 
 // Returns true once an IP is obtained. Blocks like lk_example_network_connect.
-bool sebastian_net_connect(void) {
+bool chasqui_net_connect(void) {
     nvs_ensure_init(); // MUST precede load_wifi_creds — it reads provisioned NVS
 
     char ssid[33] = {0};
     char pass[65] = {0};
     if (!load_wifi_creds(ssid, sizeof(ssid), pass, sizeof(pass))) {
-        ESP_LOGE(TAG, "no WiFi ssid (unprovisioned) — send sebastian.config.v1 over serial");
+        ESP_LOGE(TAG, "no WiFi ssid (unprovisioned) — send chasqui.config.v1 over serial");
         return false;
     }
     const bool trial = wifi_trial_pending();
@@ -260,7 +260,7 @@ bool sebastian_net_connect(void) {
     if (!net_events) net_events = xEventGroupCreate();
     const esp_timer_create_args_t reconnect_args = {.callback = reconnect, .name = "wifi_reconnect"};
     ESP_ERROR_CHECK(esp_timer_create(&reconnect_args, &reconnect_timer));
-    sebastian_wifi_begin(trial);
+    chasqui_wifi_begin(trial);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
@@ -338,7 +338,7 @@ static bool store_wifi_block(nvs_handle_t h, const cJSON *wifi) {
     return true;
 }
 
-bool sebastian_provisioning_store_config(cJSON *root) {
+bool chasqui_provisioning_store_config(cJSON *root) {
     nvs_ensure_init(); // the receiver can run before net_connect inits NVS
     nvs_handle_t h;
     esp_err_t oe = nvs_open(NVS_NS, NVS_READWRITE, &h);
@@ -402,7 +402,7 @@ bool sebastian_provisioning_store_config(cJSON *root) {
     if (ok && cJSON_IsArray(profs)) {
         char *s = cJSON_PrintUnformatted(profs);
         if (s) {
-            ok = strlen(s) < SEBASTIAN_PROFILES_JSON_CAPACITY && nvs_set_str(h, "profiles", s) == ESP_OK;
+            ok = strlen(s) < CHASQUI_PROFILES_JSON_CAPACITY && nvs_set_str(h, "profiles", s) == ESP_OK;
             cJSON_free(s);
         } else ok = false;
     }
@@ -414,38 +414,38 @@ bool sebastian_provisioning_store_config(cJSON *root) {
     return ok;
 }
 
-bool sebastian_get_device_secret(char *out, size_t out_size) { return nvs_read_str("dev_secret", out, out_size); }
-bool sebastian_get_announce_config(char *url, size_t url_size, char *token, size_t token_size,
-                                   char *topic, size_t topic_size) {
+bool chasqui_get_device_secret(char *out, size_t out_size) { return nvs_read_str("dev_secret", out, out_size); }
+bool chasqui_get_announce_config(char *url, size_t url_size, char *token, size_t token_size,
+                                 char *topic, size_t topic_size) {
     return nvs_read_str("ann_mqtt_url", url, url_size) && nvs_read_str("ann_mqtt_tok", token, token_size) &&
            nvs_read_str("ann_topic", topic, topic_size);
 }
 
 // Platform voice credentials are owner-provisioned finite JWTs. Boot remains
 // available without one (USB/setup); random local strings cannot authenticate.
-bool sebastian_ensure_device_secret(void) {
+bool chasqui_ensure_device_secret(void) {
     nvs_ensure_init();
     return true;
 }
 
 // Lightweight profile switch — no WiFi payload required, so an already
 // provisioned unit can change personality with one serial line:
-//   sebastian.profile.set {"name":"micro-usb"}
+//   chasqui.profile.set {"name":"micro-usb"}
 static void handle_profile_set(const char *json) {
     cJSON *root = cJSON_Parse(json);
     const cJSON *name = root ? cJSON_GetObjectItem(root, "name") : NULL;
-    bool ok = cJSON_IsString(name) && sebastian_profiles_set_active(name->valuestring);
+    bool ok = cJSON_IsString(name) && chasqui_profiles_set_active(name->valuestring);
     cJSON_Delete(root);
     if (!ok) {
-        reply("sebastian.profile.err");
+        reply("chasqui.profile.err");
         return;
     }
-    reply("sebastian.profile.ok");
+    reply("chasqui.profile.ok");
     vTaskDelay(pdMS_TO_TICKS(300)); // let the reply drain before the reset
     esp_restart();
 }
 
-// Read back what is stored in NVS, in the sebastian.config.v1 shape the installer
+// Read back what is stored in NVS, in the chasqui.config.v1 shape the installer
 // edits, so an already provisioned unit can be re-provisioned without retyping
 // everything. Only keys present in NVS are emitted (the installer merges them
 // over its defaults). The WiFi password never leaves the device: `passwordSet`
@@ -546,10 +546,10 @@ static cJSON *config_dump(void) {
 static void handle_config_get(void) {
     atomic_store_explicit(&hold_until_ms, (uint32_t)(esp_timer_get_time() / 1000) + HOLD_AFTER_GET_MS, memory_order_release);
     cJSON *root = config_dump();
-    if (!root) { reply("sebastian.config.err nvs_open"); return; }
+    if (!root) { reply("chasqui.config.err nvs_open"); return; }
     char *s = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
-    if (!s) { reply("sebastian.config.err oom"); return; }
+    if (!s) { reply("chasqui.config.err oom"); return; }
     size_t n = strlen(DUMP_PREFIX) + strlen(s) + 1;
     char *line = malloc(n);
     if (line) {
@@ -557,7 +557,7 @@ static void handle_config_get(void) {
         reply(line);
         free(line);
     } else {
-        reply("sebastian.config.err oom");
+        reply("chasqui.config.err oom");
     }
     cJSON_free(s);
     ESP_LOGI(TAG, "dump sent (%u bytes); USB window held open 120 s", (unsigned)n);
@@ -575,16 +575,16 @@ static void handle_line(const char *line) {
     if (strncmp(line, PROV_PREFIX, strlen(PROV_PREFIX)) != 0) return;
     char why[32];
     usj_ready_for_serial_provisioning = true;
-    bool ok = sebastian_provisioning_apply(line + strlen(PROV_PREFIX), why, sizeof(why));
+    bool ok = chasqui_provisioning_apply(line + strlen(PROV_PREFIX), why, sizeof(why));
     usj_ready_for_serial_provisioning = false;
     if (!ok) {
         char msg[64];
-        snprintf(msg, sizeof(msg), "sebastian.config.err %s", why);
+        snprintf(msg, sizeof(msg), "chasqui.config.err %s", why);
         reply(msg);
         return;
     }
 
-    reply("sebastian.config.ok");
+    reply("chasqui.config.ok");
     vTaskDelay(pdMS_TO_TICKS(300)); // let the reply drain before the reset
     esp_restart();
 }
@@ -593,7 +593,7 @@ static void provisioning_task(void *arg) {
     char *line = arg; // bounded PSRAM storage; never consumes internal static RAM
     size_t pos = 0;
     bool dropping = false;
-    while (!atomic_load_explicit(&stop_requested, memory_order_acquire) || sebastian_provisioning_hold()) {
+    while (!atomic_load_explicit(&stop_requested, memory_order_acquire) || chasqui_provisioning_hold()) {
         uint8_t byte;
         if (usb_serial_jtag_read_bytes(&byte, 1, pdMS_TO_TICKS(200)) != 1) continue;
         if (byte == '\n' || byte == '\r') {
@@ -616,7 +616,7 @@ static void provisioning_task(void *arg) {
 
 // Boot-window only. Keep the full RX capacity transient to avoid depending on
 // unmeasured serial-consumer throughput while board/XVF initialization runs.
-void sebastian_provisioning_start(void) {
+void chasqui_provisioning_start(void) {
     if (receiver_task) return;
     char *line = heap_caps_malloc(PROVISIONING_LINE_CAPACITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!line) { ESP_LOGE(TAG, "no PSRAM for serial provisioning"); return; }
@@ -645,7 +645,7 @@ void sebastian_provisioning_start(void) {
 
 // Called on the common boot path immediately before TinyUSB takes the PHY.
 // A config.get raced with window expiry is honored by the receiver's hold check.
-void sebastian_provisioning_stop(void) {
+void chasqui_provisioning_stop(void) {
     if (receiver_task) {
         atomic_store_explicit(&stop_requested, true, memory_order_release);
         while (!atomic_load_explicit(&receiver_stopped, memory_order_acquire)) vTaskDelay(pdMS_TO_TICKS(10));

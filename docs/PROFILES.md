@@ -1,7 +1,7 @@
 # Provisioning profiles
 
 One binary, several personalities. A **profile** is a named capability bundle
-stored in NVS; the active profile decides what Sebastian IS after boot:
+stored in NVS; the active profile decides what Chasqui IS after boot:
 
 - `mode`: `agent` (LiveKit voice assistant) or `usb_mic` (plug-and-play USB
   microphone — see `USB_MIC.md`)
@@ -28,7 +28,7 @@ personality switch for the everyday desk case is **implicit, usage-driven and
 zero-config**:
 
 - Plugged into a charger/TV: pure agent (nothing ever opens the USB stream).
-- Plugged into a computer: the agent runs normally AND "Sebastian Mic" is
+- Plugged into a computer: the agent runs normally AND "Chasqui Mic" is
   available as an input source. The moment an app actually captures from it
   (~300 ms sustained), the agent yields the mic — wake word off, ring beam
   turns **amber** — and the host gets the echo-cancelled comms beam. When the
@@ -54,20 +54,20 @@ merely boots muted never triggers the selector (zero button *changes*).
 TinyUSB up alongside the agent, so the PHY stops being serial right after the
 window; unplug/replug to reopen USB serial):
 
-Una lectura `sebastian.config.get` amplía la ventana a **120 s** antes de que
+Una lectura `chasqui.config.get` amplía la ventana a **120 s** antes de que
 TinyUSB tome el periférico; véase [aprovisionamiento](../web-installer/public/PROVISIONING.md).
 
 ```
-sebastian.profile.set {"name":"micro-usb"}
+chasqui.profile.set {"name":"micro-usb"}
 ```
 
-Replies `sebastian.profile.ok` and reboots into the profile (`err` if the name
-matches no profile). The full installer flow (`sebastian.config.v1 {...}`) also
+Replies `chasqui.profile.ok` and reboots into the profile (`err` if the name
+matches no profile). The full installer flow (`chasqui.config.v1 {...}`) also
 accepts a `profiles` array plus `activeProfile`:
 
 ```json
 {
-  "schema": "sebastian.config.v1",
+  "schema": "chasqui.config.v1",
   "wifi": { "ssid": "...", "password": "..." },
   "profiles": [
     { "name": "salon-full", "mode": "agent", "fullDuplex": true, "fixedBeam": true },
@@ -99,7 +99,7 @@ clears the counter and the provisioned profile returns.
 
 ## Storage
 
-NVS namespace `sebastian` (same as provisioning): `profiles` (raw JSON array),
+NVS namespace `chasqui` (same as provisioning): `profiles` (raw JSON array),
 `active_prof` (name), `boot_fails` (i32). Parsing lives in
 `main/profiles.c`; `main/profile.zig` overlays the active profile onto
 `config.zig` at boot, and the selector state machine is host-tested pure logic

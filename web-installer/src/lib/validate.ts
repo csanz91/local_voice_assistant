@@ -52,7 +52,7 @@ export function validate(config: DeviceConfig): FieldIssue[] {
     if (config.activeProfile && config.profiles.length && !names.has(config.activeProfile)) error("activeProfile", "The active profile must name one of the supplied profiles.");
   }
   if (config.activeProfile !== undefined && (!config.activeProfile || byteLength(config.activeProfile) > 23 || /[\u0000-\u001f\u007f]/.test(config.activeProfile))) error("activeProfile", "Active profile must contain 1–23 UTF-8 bytes without control characters.");
-  if (byteLength(`sebastian.config.v1 ${JSON.stringify(config)}\n`) > 8191) error("profiles", "The complete provisioning command must fit in 8191 bytes.");
+  if (byteLength(`chasqui.config.v1 ${JSON.stringify(config)}\n`) > 8191) error("profiles", "The complete provisioning command must fit in 8191 bytes.");
   return issues;
 }
 

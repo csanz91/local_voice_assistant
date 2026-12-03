@@ -1,4 +1,4 @@
-export const CONFIG_SCHEMA = "sebastian.config.v1";
+export const CONFIG_SCHEMA = "chasqui.config.v1";
 export type OperatingMode = "full_duplex" | "half_duplex";
 export const OPERATING_MODES: OperatingMode[] = ["full_duplex", "half_duplex"];
 

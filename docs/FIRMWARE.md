@@ -1,4 +1,4 @@
-# Firmware de Sebastian
+# Firmware de Chasqui
 
 Referencia: `84f278b6`, 2026-09-19. La aplicación usa Zig sobre ESP-IDF y el SDK
 LiveKit C. El CI fija ESP-IDF **5.4.4** y el fork Zig **0.16.0-xtensa**.
@@ -72,8 +72,8 @@ los pánicos investigados en septiembre.
 
 ## Configuración y credenciales
 
-El instalador envía `sebastian.config.v1`; el firmware guarda en NVS y reinicia.
-`sebastian.config.get` devuelve la configuración sin contraseña WiFi, y permite
+El instalador envía `chasqui.config.v1`; el firmware guarda en NVS y reinicia.
+`chasqui.config.get` devuelve la configuración sin contraseña WiFi, y permite
 leer por USB el ID MAC y la credencial configurada. La credencial de voz la emite
 el propietario desde IoTCloud y caduca a los 90 días; no se genera localmente.
 

@@ -10,7 +10,7 @@
 
 static const char *TAG = "profiles";
 
-#define NVS_NS "sebastian" // same namespace as provisioning.c
+#define NVS_NS "chasqui" // same namespace as provisioning.c
 #define KEY_PROFILES "profiles"
 #define KEY_ACTIVE "active_prof"
 #define KEY_BOOT_FAILS "boot_fails"
@@ -40,9 +40,9 @@ static bool write_str(const char *key, const char *value) {
     return ok;
 }
 
-static void profile_defaults(sebastian_profile_t *p) {
+static void profile_defaults(chasqui_profile_t *p) {
     memset(p, 0, sizeof(*p));
-    p->mode = SEBASTIAN_PROFILE_MODE_GPT_LIVE;
+    p->mode = CHASQUI_PROFILE_MODE_GPT_LIVE;
     p->full_duplex = -1;
     p->fixed_beam = -1;
     p->beam_az = INT32_MIN;
@@ -50,14 +50,14 @@ static void profile_defaults(sebastian_profile_t *p) {
     p->telemetry = -1;
 }
 
-static int builtin_profiles(sebastian_profile_t *out, int max) {
+static int builtin_profiles(chasqui_profile_t *out, int max) {
     if (max < 1) return 0;
     profile_defaults(&out[0]);
     strlcpy(out[0].name, "agente", sizeof(out[0].name));
     if (max < 2) return 1;
     profile_defaults(&out[1]);
     strlcpy(out[1].name, "micro-usb", sizeof(out[1].name));
-    out[1].mode = SEBASTIAN_PROFILE_MODE_USB_MIC;
+    out[1].mode = CHASQUI_PROFILE_MODE_USB_MIC;
     // No speaker in USB-mic mode → no AEC to converge → adaptive beam tracks
     // the talker. Explicit here so a legacy fixed_beam=true key can't leak in.
     out[1].fixed_beam = 0;
@@ -69,7 +69,7 @@ static void parse_opt_bool(const cJSON *obj, const char *key, int8_t *out) {
     if (cJSON_IsBool(item)) *out = cJSON_IsTrue(item) ? 1 : 0;
 }
 
-static bool parse_profile(const cJSON *obj, sebastian_profile_t *p) {
+static bool parse_profile(const cJSON *obj, chasqui_profile_t *p) {
     const cJSON *name = cJSON_GetObjectItem(obj, "name");
     if (!cJSON_IsString(name) || name->valuestring[0] == '\0') return false;
 
@@ -78,11 +78,11 @@ static bool parse_profile(const cJSON *obj, sebastian_profile_t *p) {
 
     const cJSON *mode = cJSON_GetObjectItem(obj, "mode");
     if (cJSON_IsString(mode) && strcmp(mode->valuestring, "usb_mic") == 0) {
-        p->mode = SEBASTIAN_PROFILE_MODE_USB_MIC;
+        p->mode = CHASQUI_PROFILE_MODE_USB_MIC;
     } else if (cJSON_IsString(mode) && strcmp(mode->valuestring, "agent") == 0) {
-        p->mode = SEBASTIAN_PROFILE_MODE_AGENT;
+        p->mode = CHASQUI_PROFILE_MODE_AGENT;
     } else if (cJSON_IsString(mode) && strcmp(mode->valuestring, "gpt_live") == 0) {
-        p->mode = SEBASTIAN_PROFILE_MODE_GPT_LIVE;
+        p->mode = CHASQUI_PROFILE_MODE_GPT_LIVE;
     }
     parse_opt_bool(obj, "fullDuplex", &p->full_duplex);
     parse_opt_bool(obj, "fixedBeam", &p->fixed_beam);
@@ -96,11 +96,11 @@ static bool parse_profile(const cJSON *obj, sebastian_profile_t *p) {
     return true;
 }
 
-int sebastian_profiles_load(sebastian_profile_t *out, int max) {
+int chasqui_profiles_load(chasqui_profile_t *out, int max) {
     nvs_ensure_init();
 
     // Provisioning enforces this same capacity before writing the NVS string.
-    static char json[SEBASTIAN_PROFILES_JSON_CAPACITY];
+    static char json[CHASQUI_PROFILES_JSON_CAPACITY];
     if (!read_str(KEY_PROFILES, json, sizeof(json))) return builtin_profiles(out, max);
 
     cJSON *root = cJSON_Parse(json);
@@ -129,8 +129,8 @@ int sebastian_profiles_load(sebastian_profile_t *out, int max) {
     return count;
 }
 
-int sebastian_profiles_active_index(const sebastian_profile_t *list, int count) {
-    char name[SEBASTIAN_PROFILE_NAME_MAX];
+int chasqui_profiles_active_index(const chasqui_profile_t *list, int count) {
+    char name[CHASQUI_PROFILE_NAME_MAX];
     if (!read_str(KEY_ACTIVE, name, sizeof(name))) return 0;
     for (int i = 0; i < count; i++) {
         if (strcmp(list[i].name, name) == 0) return i;
@@ -139,9 +139,9 @@ int sebastian_profiles_active_index(const sebastian_profile_t *list, int count) 
     return 0;
 }
 
-bool sebastian_profiles_set_active(const char *name) {
-    sebastian_profile_t list[SEBASTIAN_PROFILES_MAX];
-    int count = sebastian_profiles_load(list, SEBASTIAN_PROFILES_MAX);
+bool chasqui_profiles_set_active(const char *name) {
+    chasqui_profile_t list[CHASQUI_PROFILES_MAX];
+    int count = chasqui_profiles_load(list, CHASQUI_PROFILES_MAX);
     for (int i = 0; i < count; i++) {
         if (strcmp(list[i].name, name) == 0) return write_str(KEY_ACTIVE, name);
     }
@@ -149,7 +149,7 @@ bool sebastian_profiles_set_active(const char *name) {
     return false;
 }
 
-int32_t sebastian_boot_note_start(void) {
+int32_t chasqui_boot_note_start(void) {
     nvs_ensure_init();
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return 0;
@@ -162,7 +162,7 @@ int32_t sebastian_boot_note_start(void) {
     return fails;
 }
 
-void sebastian_boot_note_ok(void) {
+void chasqui_boot_note_ok(void) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_i32(h, KEY_BOOT_FAILS, 0);

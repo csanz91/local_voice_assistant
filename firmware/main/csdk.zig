@@ -376,25 +376,25 @@ pub extern fn heap_caps_check_integrity_all(print_errors: bool) bool;
 pub extern fn lk_example_network_connect() bool;
 // NVS-backed WiFi + serial provisioning (main/provisioning.c). net_connect uses
 // provisioned credentials only.
-pub extern fn sebastian_net_connect() bool;
-pub extern fn sebastian_provisioning_start() void;
+pub extern fn chasqui_net_connect() bool;
+pub extern fn chasqui_provisioning_start() void;
 /// Cooperatively stop receiver and release its buffers/driver before TinyUSB.
-pub extern fn sebastian_provisioning_stop() void;
-/// True while a `sebastian.config.get` keeps the USB-serial window open (120 s).
-pub extern fn sebastian_provisioning_hold() bool;
+pub extern fn chasqui_provisioning_stop() void;
+/// True while a `chasqui.config.get` keeps the USB-serial window open (120 s).
+pub extern fn chasqui_provisioning_hold() bool;
 
 // Local provisioning and authenticated conversation sessions.
-pub extern fn sebastian_get_device_secret(out: [*]u8, size: usize) bool;
-pub extern fn sebastian_ensure_device_secret() bool;
-pub extern fn sebastian_session_create(endpoint: [*:0]const u8, device_id: [*:0]const u8, secret: [*:0]const u8, url_out: [*]u8, url_size: usize, token_out: [*]u8, token_size: usize, room_out: [*]u8, room_size: usize) c_int;
+pub extern fn chasqui_get_device_secret(out: [*]u8, size: usize) bool;
+pub extern fn chasqui_ensure_device_secret() bool;
+pub extern fn chasqui_session_create(endpoint: [*:0]const u8, device_id: [*:0]const u8, secret: [*:0]const u8, url_out: [*]u8, url_size: usize, token_out: [*]u8, token_size: usize, room_out: [*]u8, room_size: usize) c_int;
 // Mirror ESP_LOG to a remote UDP syslog server (config in NVS). Call after the
 // network is up; no-op if syslog_ip is unprovisioned. See syslog_sink.c.
-pub extern fn sebastian_syslog_start() void;
+pub extern fn chasqui_syslog_start() void;
 /// Spoken reminders (announce.c): MQTT subscribe, then play while idle.
-pub extern fn sebastian_announce_start() bool;
-pub extern fn sebastian_announce_poll(tx: i2s_chan_handle_t) bool;
-pub extern fn sebastian_speaker_ensure_enabled(tx: i2s_chan_handle_t) bool;
-pub extern fn sebastian_get_token_url(out: [*]u8, out_size: usize) bool;
+pub extern fn chasqui_announce_start() bool;
+pub extern fn chasqui_announce_poll(tx: i2s_chan_handle_t) bool;
+pub extern fn chasqui_speaker_ensure_enabled(tx: i2s_chan_handle_t) bool;
+pub extern fn chasqui_get_token_url(out: [*]u8, out_size: usize) bool;
 
 // Experimental direct GPT-Live WebRTC session (live_peer.c, profile gpt_live).
 pub const LIVE_PEER_STATE_IDLE: c_int = 0;
@@ -461,13 +461,13 @@ pub extern fn esp_restart() noreturn;
 pub extern fn esp_reset_reason() c_int;
 // Logs (and erases) the core dump left in flash by a previous panic. See
 // main/coredump_report.c.
-pub extern fn sebastian_coredump_report() void;
+pub extern fn chasqui_coredump_report() void;
 
 // Heap tracing around one session (heap_trace_report.c): start before the
 // connect, report after the teardown; what survives is what leaked.
-pub extern fn sebastian_heaptrace_init() void;
-pub extern fn sebastian_heaptrace_start() void;
-pub extern fn sebastian_heaptrace_report() void;
+pub extern fn chasqui_heaptrace_init() void;
+pub extern fn chasqui_heaptrace_start() void;
+pub extern fn chasqui_heaptrace_report() void;
 
 pub const I2S_DATA_BIT_WIDTH_16BIT: c_int = 16;
 pub const I2S_SLOT_BIT_WIDTH_32BIT: c_int = 32;

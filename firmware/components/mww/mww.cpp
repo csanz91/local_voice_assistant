@@ -1,4 +1,4 @@
-// microWakeWord inference engine for Sebastian.
+// microWakeWord inference engine for Chasqui.
 //
 // Model: any microWakeWord v2 streaming model (stream_state_internal_quant).
 // Input: [1, N, 40] int8 — N consecutive 10ms filterbank feature frames, where

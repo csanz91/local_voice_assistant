@@ -1,5 +1,5 @@
 {
-  "name": "Sebastian",
+  "name": "Chasqui",
   "version": "local",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
@@ -17,7 +17,7 @@
           "offset": 32768
         },
         {
-          "path": "firmware/sebastian.bin",
+          "path": "firmware/chasqui.bin",
           "offset": 65536
         }
       ]

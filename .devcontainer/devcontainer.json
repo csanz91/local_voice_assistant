@@ -1,5 +1,5 @@
 {
-  "name": "Sebastian firmware",
+  "name": "Chasqui firmware",
   "dockerComposeFile": "docker-compose.yml",
   "service": "dev",
   "workspaceFolder": "/workspace",

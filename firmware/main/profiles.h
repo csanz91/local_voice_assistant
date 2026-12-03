@@ -13,39 +13,39 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SEBASTIAN_PROFILE_NAME_MAX 24
-#define SEBASTIAN_PROFILES_MAX 6
+#define CHASQUI_PROFILE_NAME_MAX 24
+#define CHASQUI_PROFILES_MAX 6
 // Includes the trailing NUL; provisioning must reject larger compact JSON.
-#define SEBASTIAN_PROFILES_JSON_CAPACITY 1024
+#define CHASQUI_PROFILES_JSON_CAPACITY 1024
 
-#define SEBASTIAN_PROFILE_MODE_AGENT 0
-#define SEBASTIAN_PROFILE_MODE_USB_MIC 1
+#define CHASQUI_PROFILE_MODE_AGENT 0
+#define CHASQUI_PROFILE_MODE_USB_MIC 1
 // Experimental: direct GPT-Live WebRTC conversation instead of LiveKit.
-#define SEBASTIAN_PROFILE_MODE_GPT_LIVE 2
+#define CHASQUI_PROFILE_MODE_GPT_LIVE 2
 
 typedef struct {
-    char name[SEBASTIAN_PROFILE_NAME_MAX];
-    uint8_t mode;       // SEBASTIAN_PROFILE_MODE_*
+    char name[CHASQUI_PROFILE_NAME_MAX];
+    uint8_t mode;       // CHASQUI_PROFILE_MODE_*
     int8_t full_duplex; // -1 inherit, 0/1 override config.full_duplex
     int8_t fixed_beam;  // -1 inherit, 0/1 override config.fixed_beam
     int32_t beam_az;    // INT32_MIN inherit, else degrees
     int8_t wifi;        // reserved (phase 3: WiFi+telemetry in usb_mic mode)
     int8_t telemetry;   // reserved (phase 3)
-} sebastian_profile_t;
+} chasqui_profile_t;
 
 // Fill `out` from the NVS `profiles` JSON array; built-ins ("agente",
 // "micro-usb") when the key is absent, unparseable or empty. Returns count.
-int sebastian_profiles_load(sebastian_profile_t *out, int max);
+int chasqui_profiles_load(chasqui_profile_t *out, int max);
 
 // Index of the NVS `active_prof` name inside `list`, or 0 when absent/unmatched.
-int sebastian_profiles_active_index(const sebastian_profile_t *list, int count);
+int chasqui_profiles_active_index(const chasqui_profile_t *list, int count);
 
 // Persist `name` as the active profile. False if it names no loaded profile.
-bool sebastian_profiles_set_active(const char *name);
+bool chasqui_profiles_set_active(const char *name);
 
 // Boot-failure guard: note_start increments and persists a counter and returns
 // the new value; note_ok resets it once the selected mode is up. Three straight
 // failed boots ⇒ the caller falls back to an agent profile (always
 // administrable) instead of boot-looping in a broken one.
-int32_t sebastian_boot_note_start(void);
-void sebastian_boot_note_ok(void);
+int32_t chasqui_boot_note_start(void);
+void chasqui_boot_note_ok(void);

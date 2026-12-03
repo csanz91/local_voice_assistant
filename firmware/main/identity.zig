@@ -2,7 +2,7 @@
 const c = @import("csdk.zig");
 
 pub fn init() bool {
-    return c.sebastian_ensure_device_secret();
+    return c.chasqui_ensure_device_secret();
 }
 
 /// WiFi station MAC as twelve lowercase hexadecimal digits.

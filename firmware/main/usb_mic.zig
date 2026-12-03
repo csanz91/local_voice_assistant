@@ -151,12 +151,12 @@ fn telemetryTask(_: ?*anyopaque) callconv(.c) void {
 }
 
 fn startNetwork() void {
-    if (!c.sebastian_net_connect()) {
+    if (!c.chasqui_net_connect()) {
         log.warn("wifi unavailable — mic keeps working offline, syslog off", .{});
         return;
     }
     _ = c.esp_wifi_set_ps(c.WIFI_PS_MIN_MODEM);
-    c.sebastian_syslog_start();
+    c.chasqui_syslog_start();
     _ = c.xTaskCreatePinnedToCore(telemetryTask, "usb_telemetry", 2048, null, 2, null, 0);
     log.info("network up: telemetry + optional syslog active", .{});
 }

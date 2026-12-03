@@ -1,7 +1,7 @@
 // Experimental direct GPT-Live WebRTC session (profile mode gpt_live).
 //
 // One esp_peer connection, no LiveKit: the device's SDP offer goes to the
-// provisioned IoTCloud endpoint (sebastian_live_session_create), the answer
+// provisioned IoTCloud endpoint (chasqui_live_session_create), the answer
 // comes back, Opus audio flows on the media tracks and JSON events on the
 // "oai-events" data channel. The capturer and renderer are the same ones the
 // LiveKit path uses; this module only owns the peer and the 20 ms send task.
@@ -25,7 +25,7 @@ typedef bool (*live_peer_audio_filter)(void *ctx);
 
 // Create the offer, exchange it with the endpoint and apply the answer. Blocks
 // the caller for the HTTPS round trip (bounded). 0 on success; otherwise the
-// sebastian_live_session_create code (HTTP status > 0, local error < 0) or
+// chasqui_live_session_create code (HTTP status > 0, local error < 0) or
 // -10 for a local WebRTC failure. On failure everything is already released.
 int live_peer_open(void *capturer, void *renderer, const char *endpoint, const char *secret,
                    live_peer_event_cb on_event, live_peer_audio_filter audio_filter, void *ctx);

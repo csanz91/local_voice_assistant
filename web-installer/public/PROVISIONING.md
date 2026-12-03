@@ -3,20 +3,20 @@
 The firmware accepts newline-terminated USB serial commands at 115200 baud:
 
 ```text
-sebastian.config.v1 {"schema":"sebastian.config.v1",...}
-sebastian.config.get
-sebastian.profile.set {"name":"micro-usb"}
+chasqui.config.v1 {"schema":"chasqui.config.v1",...}
+chasqui.config.get
+chasqui.profile.set {"name":"micro-usb"}
 ```
 
-A config write replies `sebastian.config.ok` and restarts. Validation failures
-reply `sebastian.config.err <reason>`. The complete command, including prefix and
+A config write replies `chasqui.config.ok` and restarts. Validation failures
+reply `chasqui.config.err <reason>`. The complete command, including prefix and
 newline, must fit within 8191 UTF-8 bytes. A document is a partial update: omitted
 fields keep their current NVS values. The web form fills ordinary settings with
 defaults, but preserves omission for credentials and profiles.
 
 ```json
 {
-  "schema": "sebastian.config.v1",
+  "schema": "chasqui.config.v1",
   "mode": "full_duplex",
   "wifi": {"ssid": "Home", "password": "replace-me"},
   "livekit": {
@@ -58,7 +58,7 @@ device's MQTT token and the speaker sensor's announce topic:
 
 ```json
 {
-  "schema": "sebastian.config.v1",
+  "schema": "chasqui.config.v1",
   "announce": {
     "mqttUrl": "mqtt://192.168.1.10:1883",
     "mqttToken": "<device MQTT JWT>",
@@ -91,7 +91,7 @@ The installer can
 import legacy `adoption.deviceSecret` into `device.secret`; organization adoption
 is removed and `adoption.orgSecret` is discarded.
 
-`config.get` replies `sebastian.config.dump <JSON>` containing stored settings,
+`config.get` replies `chasqui.config.dump <JSON>` containing stored settings,
 `provisioned`, `wifi.passwordSet` and `device: {id, secret, secretSet}`. The WiFi
 password is never returned. The physical USB read includes the normalized
 hardware MAC ID and per-device credential so an operator can register them with
@@ -130,5 +130,5 @@ require a rebuild. Removed or ignored legacy fields (`wifi.hidden`,
 `audio.micChannel`, static LiveKit `deviceIdentity`/`room`/`agentName`, OTLP/Grafana
 settings and fleet config versions) are not presented as working device settings.
 The canonical document shape is
-[sebastian-config.schema.json](sebastian-config.schema.json); byte limits and
+[chasqui-config.schema.json](chasqui-config.schema.json); byte limits and
 cross-field constraints are also validated by the installer/firmware.

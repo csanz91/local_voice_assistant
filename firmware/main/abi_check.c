@@ -287,17 +287,17 @@ CHECK_VAL(WIFI_PS_MIN_MODEM, 1);
 CHECK_VAL(ESP_MAC_WIFI_STA, 0);
 
 // --- profiles.c (self-owned struct; profile.zig mirrors it) ---
-CHECK_SIZE(sebastian_profile_t, 36);
-CHECK_OFF(sebastian_profile_t, name, 0);
-CHECK_OFF(sebastian_profile_t, mode, 24);
-CHECK_OFF(sebastian_profile_t, full_duplex, 25);
-CHECK_OFF(sebastian_profile_t, fixed_beam, 26);
-CHECK_OFF(sebastian_profile_t, beam_az, 28);
-CHECK_OFF(sebastian_profile_t, wifi, 32);
-CHECK_OFF(sebastian_profile_t, telemetry, 33);
-CHECK_VAL(SEBASTIAN_PROFILE_MODE_AGENT, 0);
-CHECK_VAL(SEBASTIAN_PROFILE_MODE_USB_MIC, 1);
-CHECK_VAL(SEBASTIAN_PROFILE_MODE_GPT_LIVE, 2); // profile.zig Mode.gpt_live
+CHECK_SIZE(chasqui_profile_t, 36);
+CHECK_OFF(chasqui_profile_t, name, 0);
+CHECK_OFF(chasqui_profile_t, mode, 24);
+CHECK_OFF(chasqui_profile_t, full_duplex, 25);
+CHECK_OFF(chasqui_profile_t, fixed_beam, 26);
+CHECK_OFF(chasqui_profile_t, beam_az, 28);
+CHECK_OFF(chasqui_profile_t, wifi, 32);
+CHECK_OFF(chasqui_profile_t, telemetry, 33);
+CHECK_VAL(CHASQUI_PROFILE_MODE_AGENT, 0);
+CHECK_VAL(CHASQUI_PROFILE_MODE_USB_MIC, 1);
+CHECK_VAL(CHASQUI_PROFILE_MODE_GPT_LIVE, 2); // profile.zig Mode.gpt_live
 
 // --- live_peer.c (experimental direct GPT-Live; csdk.zig mirrors these) ---
 CHECK_VAL(LIVE_PEER_STATE_IDLE, 0);

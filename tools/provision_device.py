@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyserial>=3.5"]
 # ///
-"""Provisiona el device por serial con un JSON sebastian.config.v1.
+"""Provisiona el device por serial con un JSON chasqui.config.v1.
 
 Corre en el HOST (Docker en macOS no ve el USB), igual que tools/flash.sh:
 
@@ -43,8 +43,8 @@ def find_port() -> str:
 
 def prepare_config(cfg: object) -> dict:
     """Validate session/credential fields without printing sensitive values."""
-    if not isinstance(cfg, dict) or cfg.get("schema") != "sebastian.config.v1":
-        raise ValueError("el JSON debe llevar schema=sebastian.config.v1")
+    if not isinstance(cfg, dict) or cfg.get("schema") != "chasqui.config.v1":
+        raise ValueError("el JSON debe llevar schema=chasqui.config.v1")
     cfg = {k: v for k, v in cfg.items() if k in {
         "schema", "mode", "wifi", "livekit", "telemetry", "audio", "session",
         "device", "adoption", "profiles", "activeProfile", "announce",
@@ -113,7 +113,7 @@ def prepare_config(cfg: object) -> dict:
         compact = json.dumps(profiles, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(compact.encode("utf-8")) >= PROFILE_JSON_CAPACITY:
             raise ValueError("profiles JSON supera 1023 bytes UTF-8")
-    if len(("sebastian.config.v1 " + json.dumps(cfg) + "\n").encode()) > 8191:
+    if len(("chasqui.config.v1 " + json.dumps(cfg) + "\n").encode()) > 8191:
         raise ValueError("el comando de provisioning supera 8191 bytes")
     return cfg
 
@@ -130,7 +130,7 @@ def main() -> None:
         sys.exit("Configuración inválida: revise el schema, URL completa HTTPS, opt-in HTTP y formato del secreto (no se imprime el archivo).")
     port = sys.argv[2] if len(sys.argv) > 2 else find_port()
 
-    line = "sebastian.config.v1 " + json.dumps(cfg) + "\n"
+    line = "chasqui.config.v1 " + json.dumps(cfg) + "\n"
     ser = serial.Serial(port, 115200, timeout=1)
     ser.reset_input_buffer()
     ser.write(line.encode())
@@ -143,16 +143,16 @@ def main() -> None:
     while time.time() < deadline:
         buf += ser.read(4096)
         text = buf.decode("utf-8", errors="replace")
-        if "sebastian.config.err" in text:
+        if "chasqui.config.err" in text:
             ser.close()
             sys.exit("el device rechazó la config (no se imprime la respuesta para proteger credenciales)")
-        if not acked and "sebastian.config.ok" in text:
+        if not acked and "chasqui.config.ok" in text:
             acked = True
-            print("<<< sebastian.config.ok — reiniciando para aplicar")
+            print("<<< chasqui.config.ok — reiniciando para aplicar")
     ser.close()
 
     for ln in buf.decode("utf-8", errors="replace").splitlines():
-        if "sebastian.config" not in ln and not any(k in ln.lower() for k in ("secret", "password", "token")) and any(k in ln for k in INTERESTING):
+        if "chasqui.config" not in ln and not any(k in ln.lower() for k in ("secret", "password", "token")) and any(k in ln for k in INTERESTING):
             print(f"    {ln.strip()}")
     if not acked:
         sys.exit("sin ack del device — ¿algo más está leyendo el serial (bridge/monitor)?")

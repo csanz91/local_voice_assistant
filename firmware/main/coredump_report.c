@@ -4,7 +4,7 @@
 // which on this board is UART0 (repurposed as I2S) or the USB-JTAG (owned by
 // TinyUSB after boot): nothing reads it in the field. Decode the addresses on
 // the host with:
-//   xtensa-esp32s3-elf-addr2line -pfiaC -e build/sebastian.elf <pc> <bt...>
+//   xtensa-esp32s3-elf-addr2line -pfiaC -e build/chasqui.elf <pc> <bt...>
 // A small C shim (like session_http.c) so Zig avoids the coredump structs.
 
 #include <stdio.h>
@@ -16,7 +16,7 @@
 
 static const char *TAG = "coredump";
 
-void sebastian_coredump_report(void) {
+void chasqui_coredump_report(void) {
     esp_err_t chk = esp_core_dump_image_check();
     if (chk != ESP_OK) {
         ESP_LOGI(TAG, "no core dump in flash (%s)", esp_err_to_name(chk));

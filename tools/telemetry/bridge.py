@@ -6,7 +6,7 @@
 #   "opentelemetry-exporter-otlp-proto-http>=1.25",
 # ]
 # ///
-"""Sebastian telemetry bridge: device serial → OpenTelemetry (metrics + logs).
+"""Chasqui telemetry bridge: device serial → OpenTelemetry (metrics + logs).
 
 The device's richest, most reliable telemetry channel is the serial port — it
 keeps working precisely when WiFi/LiveKit are broken, which is when we need it
@@ -18,8 +18,8 @@ Run (deps auto-resolved by uv):
     uv run tools/telemetry/bridge.py
 
 Grafana:  http://localhost:3000  (admin/admin)
-  - Metrics: datasource Prometheus, names sebastian_*
-  - Logs:    datasource Loki, {service_name="sebastian-device"}
+  - Metrics: datasource Prometheus, names chasqui_*
+  - Logs:    datasource Loki, {service_name="chasqui-device"}
 
 Notes:
   - Never touches DTR/RTS — attaching never resets the device.
@@ -44,25 +44,25 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 
 OTLP = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318").rstrip("/")
-RESOURCE = Resource.create({"service.name": "sebastian-device"})
+RESOURCE = Resource.create({"service.name": "chasqui-device"})
 
 reader = PeriodicExportingMetricReader(
     OTLPMetricExporter(endpoint=f"{OTLP}/v1/metrics"), export_interval_millis=5000
 )
 metrics.set_meter_provider(MeterProvider(resource=RESOURCE, metric_readers=[reader]))
-meter = metrics.get_meter("sebastian.bridge")
+meter = metrics.get_meter("chasqui.bridge")
 
 logger_provider = LoggerProvider(resource=RESOURCE)
 logger_provider.add_log_record_processor(
     BatchLogRecordProcessor(OTLPLogExporter(endpoint=f"{OTLP}/v1/logs"))
 )
 set_logger_provider(logger_provider)
-otel_logger = get_logger("sebastian.serial")
+otel_logger = get_logger("chasqui.serial")
 
 import logging
 
 log_handler = LoggingHandler(logger_provider=logger_provider)
-pylog = logging.getLogger("sebastian.serial")
+pylog = logging.getLogger("chasqui.serial")
 pylog.addHandler(log_handler)
 pylog.setLevel(logging.DEBUG)
 
@@ -88,59 +88,59 @@ def _gauge(name, key, desc):
         name, [lambda opts, k=key: [metrics.Observation(last[k])]], description=desc
     )
 
-_gauge("sebastian_pcm_peak", "pcm_peak", "Wake path 5s-window PCM peak (0..32767)")
-_gauge("sebastian_wake_prob_max", "wake_prob_max", "Wake model max probability per 5s window (%)")
-_gauge("sebastian_feed_max_us", "feed_max_us", "Slowest mww_feed per window (us)")
-_gauge("sebastian_gap_max_us", "gap_max_us", "Longest i2s read gap per window (us)")
-_gauge("sebastian_pcm_dc", "pcm_dc", "Wake path DC mean per 5s window")
-_gauge("sebastian_aec_converged", "aec_converged", "AEC converged flag (0/1; XMOS latches it for life)")
-_gauge("sebastian_aec_path_change", "aec_path_change", "AEC path-change flag (1 = output suppressed, re-adapting)")
-_gauge("sebastian_aec_rt60_ms", "aec_rt60_ms", "AEC room reverb estimate (ms; needs a converged AEC)")
-_gauge("sebastian_aec_idle_ms", "aec_idle", "AEC ms since last far-end — high + converged=0 ⇒ idle auto-reset")
-_gauge("sebastian_aec_far_extgain", "aec_far_extgain", "AEC far-end external gain (dB; should stay at the applied value)")
-_gauge("sebastian_aec_ref_gain", "aec_ref_gain", "Audio-mgr reference gain (SUSPECT #1: 8.0 clips the reference at full-scale)")
-_gauge("sebastian_aec_i2s_inactive", "aec_i2s_inactive", "XVF I2S-inactive flag")
-_gauge("sebastian_echo_gated_peak", "echo_gated_peak", "Half-duplex residual echo peak while the agent speaks (0 in full-duplex)")
-_gauge("sebastian_echo_live", "echo_live", "Full-duplex residual echo: mic level while the agent speaks (high = AEC leaking)")
-_gauge("sebastian_render_peak", "render_peak", "Speaker output peak while the agent speaks (keepalive signal)")
-_gauge("sebastian_keepalive", "keepalive", "1 while the render-based keepalive holds the session open")
-_gauge("sebastian_agent_state", "agent_state", "Agent state (0=idle 1=listening 2=thinking 3=speaking)")
-_gauge("sebastian_session_active", "session_active", "1 while a LiveKit session is open")
-_gauge("sebastian_muted", "muted", "1 while the XVF mute button is engaged (I2S streams zeros)")
+_gauge("chasqui_pcm_peak", "pcm_peak", "Wake path 5s-window PCM peak (0..32767)")
+_gauge("chasqui_wake_prob_max", "wake_prob_max", "Wake model max probability per 5s window (%)")
+_gauge("chasqui_feed_max_us", "feed_max_us", "Slowest mww_feed per window (us)")
+_gauge("chasqui_gap_max_us", "gap_max_us", "Longest i2s read gap per window (us)")
+_gauge("chasqui_pcm_dc", "pcm_dc", "Wake path DC mean per 5s window")
+_gauge("chasqui_aec_converged", "aec_converged", "AEC converged flag (0/1; XMOS latches it for life)")
+_gauge("chasqui_aec_path_change", "aec_path_change", "AEC path-change flag (1 = output suppressed, re-adapting)")
+_gauge("chasqui_aec_rt60_ms", "aec_rt60_ms", "AEC room reverb estimate (ms; needs a converged AEC)")
+_gauge("chasqui_aec_idle_ms", "aec_idle", "AEC ms since last far-end — high + converged=0 ⇒ idle auto-reset")
+_gauge("chasqui_aec_far_extgain", "aec_far_extgain", "AEC far-end external gain (dB; should stay at the applied value)")
+_gauge("chasqui_aec_ref_gain", "aec_ref_gain", "Audio-mgr reference gain (SUSPECT #1: 8.0 clips the reference at full-scale)")
+_gauge("chasqui_aec_i2s_inactive", "aec_i2s_inactive", "XVF I2S-inactive flag")
+_gauge("chasqui_echo_gated_peak", "echo_gated_peak", "Half-duplex residual echo peak while the agent speaks (0 in full-duplex)")
+_gauge("chasqui_echo_live", "echo_live", "Full-duplex residual echo: mic level while the agent speaks (high = AEC leaking)")
+_gauge("chasqui_render_peak", "render_peak", "Speaker output peak while the agent speaks (keepalive signal)")
+_gauge("chasqui_keepalive", "keepalive", "1 while the render-based keepalive holds the session open")
+_gauge("chasqui_agent_state", "agent_state", "Agent state (0=idle 1=listening 2=thinking 3=speaking)")
+_gauge("chasqui_session_active", "session_active", "1 while a LiveKit session is open")
+_gauge("chasqui_muted", "muted", "1 while the XVF mute button is engaged (I2S streams zeros)")
 meter.create_observable_gauge(
-    "sebastian_device_uptime_seconds",
+    "chasqui_device_uptime_seconds",
     [lambda opts: [metrics.Observation(last["uptime_ms"] / 1000)]],
     description="Device uptime from IDF log timestamps — a backwards jump = reboot",
 )
 meter.create_observable_gauge(
-    "sebastian_serial_age_seconds",
+    "chasqui_serial_age_seconds",
     [lambda opts: [metrics.Observation(time.time() - last_line_ts if last_line_ts else -1)]],
     description="Seconds since the last serial line — grows when the device goes silent/dead",
 )
 meter.create_observable_gauge(
-    "sebastian_serial_attached",
+    "chasqui_serial_attached",
     [lambda opts: [metrics.Observation(serial_attached)]],
     description="1 while the bridge holds the serial port",
 )
 
 # ── Counters ──────────────────────────────────────────────────────────────────
-c_wake = meter.create_counter("sebastian_wake_detections_total")
-c_spike = meter.create_counter("sebastian_prob_spikes_total")
-c_session_open = meter.create_counter("sebastian_sessions_opened_total")
-c_session_close = meter.create_counter("sebastian_sessions_closed_total")
-c_sctp = meter.create_counter("sebastian_sctp_init_total", description="SCTP INIT retries — orphaned session indicator")
-c_reboot = meter.create_counter("sebastian_reboots_total")
-c_panic = meter.create_counter("sebastian_panics_total")
-c_heal = meter.create_counter("sebastian_channel_heals_total", description="I2S self-heal resyncs")
-c_wdg = meter.create_counter("sebastian_watchdog_fires_total")
-c_preroll = meter.create_counter("sebastian_preroll_sent_total")
-c_barge = meter.create_counter("sebastian_barge_ins_total", description="Wake-word interrupts over agent speech")
+c_wake = meter.create_counter("chasqui_wake_detections_total")
+c_spike = meter.create_counter("chasqui_prob_spikes_total")
+c_session_open = meter.create_counter("chasqui_sessions_opened_total")
+c_session_close = meter.create_counter("chasqui_sessions_closed_total")
+c_sctp = meter.create_counter("chasqui_sctp_init_total", description="SCTP INIT retries — orphaned session indicator")
+c_reboot = meter.create_counter("chasqui_reboots_total")
+c_panic = meter.create_counter("chasqui_panics_total")
+c_heal = meter.create_counter("chasqui_channel_heals_total", description="I2S self-heal resyncs")
+c_wdg = meter.create_counter("chasqui_watchdog_fires_total")
+c_preroll = meter.create_counter("chasqui_preroll_sent_total")
+c_barge = meter.create_counter("chasqui_barge_ins_total", description="Wake-word interrupts over agent speech")
 c_mic_capture = meter.create_counter(
-    "sebastian_mic_capture_faults_total",
+    "chasqui_mic_capture_faults_total",
     description="Micro-cut capture faults per AEC window, by kind (short_reads/pad_samples/timeouts/heals)",
 )
-c_aec_sessions = meter.create_counter("sebastian_aec_sessions_total", description="Sessions by whether the AEC converged (last in-session read)")
-c_err = meter.create_counter("sebastian_error_lines_total")
+c_aec_sessions = meter.create_counter("chasqui_aec_sessions_total", description="Sessions by whether the AEC converged (last in-session read)")
+c_err = meter.create_counter("chasqui_error_lines_total")
 
 AGENT_STATES = {"idle": 0, "listening": 1, "thinking": 2, "speaking": 3}
 
@@ -176,7 +176,7 @@ pending_close_reason = "unknown"
 
 def handle(line: str) -> None:
     global pending_close_reason, session_converged
-    if "sebastian.config.dump " in line or "sebastian.config.v1 " in line:
+    if "chasqui.config.dump " in line or "chasqui.config.v1 " in line:
         return  # Physical USB configuration may contain WiFi/device credentials.
     if m := RE_IDF_TS.match(line):
         last["uptime_ms"] = int(m.group(1))
@@ -258,10 +258,10 @@ def handle(line: str) -> None:
         pylog.info(line)
 
 def find_port() -> str | None:
-    # SEBASTIAN_SERIAL_URL permite correr el bridge dentro del devcontainer
+    # CHASQUI_SERIAL_URL permite correr el bridge dentro del devcontainer
     # contra el serial compartido del host (make serial-share):
-    #   SEBASTIAN_SERIAL_URL=rfc2217://<ip-del-mac>:4000 uv run bridge.py
-    if url := os.environ.get("SEBASTIAN_SERIAL_URL") or os.environ.get("SEBASTIAN_SERIAL_PORT"):
+    #   CHASQUI_SERIAL_URL=rfc2217://<ip-del-mac>:4000 uv run bridge.py
+    if url := os.environ.get("CHASQUI_SERIAL_URL") or os.environ.get("CHASQUI_SERIAL_PORT"):
         return url
     ports = glob.glob("/dev/cu.usbmodem*") or glob.glob("/dev/ttyACM*") or glob.glob("/dev/ttyUSB*")
     return ports[0] if ports else None

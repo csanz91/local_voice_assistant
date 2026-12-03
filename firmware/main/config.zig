@@ -1,4 +1,4 @@
-//! Per-unit configuration for a Sebastian device.
+//! Per-unit configuration for a Chasqui device.
 //!
 //! Two tiers:
 //!  - The `pub var` fields below are DEFAULTS that `load()` overrides at boot from
@@ -14,8 +14,8 @@
 
 // NVS-backed config getters, implemented in provisioning.c. Missing keys return
 // the supplied default, so an unprovisioned unit keeps the defaults below.
-extern fn sebastian_cfg_get_bool(key: [*:0]const u8, def: bool) bool;
-extern fn sebastian_cfg_get_i32(key: [*:0]const u8, def: i32) i32;
+extern fn chasqui_cfg_get_bool(key: [*:0]const u8, def: bool) bool;
+extern fn chasqui_cfg_get_i32(key: [*:0]const u8, def: i32) i32;
 
 /// Which XVF3800 output slot the mic capture consumes.
 ///
@@ -93,15 +93,15 @@ pub const probe_output_gain_on_boot: bool = false;
 /// boot, before the config is read (XVF/AEC apply, boot self-tests). Each missing
 /// key keeps its default, so a factory/unprovisioned unit is unchanged.
 pub fn load() void {
-    fixed_beam = sebastian_cfg_get_bool("fixed_beam", fixed_beam);
-    fixed_beam_azimuth_deg = @floatFromInt(sebastian_cfg_get_i32("beam_az", @intFromFloat(fixed_beam_azimuth_deg)));
-    full_duplex = sebastian_cfg_get_bool("full_duplex", full_duplex);
+    fixed_beam = chasqui_cfg_get_bool("fixed_beam", fixed_beam);
+    fixed_beam_azimuth_deg = @floatFromInt(chasqui_cfg_get_i32("beam_az", @intFromFloat(fixed_beam_azimuth_deg)));
+    full_duplex = chasqui_cfg_get_bool("full_duplex", full_duplex);
     // Session timing, locally provisioned into NVS
     // (RF-40): the pure cores keep their compiled defaults as `pub const` for
     // the host tests and read these vars at runtime.
-    const silence_ms = sebastian_cfg_get_i32("silence_ms", @intCast(session_core.SILENCE_TICKS * session_core.TICK_MS));
+    const silence_ms = chasqui_cfg_get_i32("silence_ms", @intCast(session_core.SILENCE_TICKS * session_core.TICK_MS));
     if (silence_ms >= 5000) session_core.silence_ticks = @as(u32, @intCast(silence_ms)) / session_core.TICK_MS;
-    const voice = sebastian_cfg_get_i32("voice_lvl", @intCast(session_reducer.VOICE_LEVEL));
+    const voice = chasqui_cfg_get_i32("voice_lvl", @intCast(session_reducer.VOICE_LEVEL));
     if (voice > 0) session_reducer.voice_level = @intCast(voice);
 }
 

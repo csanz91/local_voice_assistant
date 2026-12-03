@@ -19,7 +19,7 @@
 
 #include "syslog_sink.h"
 
-#define NVS_NS "sebastian"
+#define NVS_NS "chasqui"
 static const char *TAG = "syslog";
 
 static int sock = -1;
@@ -42,7 +42,7 @@ static int syslog_vprintf(const char *fmt, va_list args) {
     if (sock < 0 || lock == NULL || xSemaphoreTake(lock, pdMS_TO_TICKS(5)) != pdTRUE) return r;
 
     // RFC3164: "<PRI>tag: message". PRI = facility(1=user) << 3 | severity(6=info).
-    int n = snprintf(msg, sizeof(msg), "<14>sebastian-device: ");
+    int n = snprintf(msg, sizeof(msg), "<14>chasqui-device: ");
     int m = vsnprintf(msg + n, sizeof(msg) - (size_t)n, fmt, args);
     int len = n + (m > 0 ? m : 0);
     if (len > (int)sizeof(msg)) len = (int)sizeof(msg);
@@ -73,7 +73,7 @@ static int32_t read_i32(const char *key, int32_t def) {
     return v;
 }
 
-void sebastian_syslog_start(void) {
+void chasqui_syslog_start(void) {
     char ip[64] = {0};
     if (!read_str("syslog_ip", ip, sizeof(ip)) || ip[0] == '\0') {
         ESP_LOGI(TAG, "syslog sink off (no syslog_ip in NVS)");

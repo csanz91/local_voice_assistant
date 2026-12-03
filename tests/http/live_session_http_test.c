@@ -19,7 +19,7 @@ static size_t written_len;
 struct mock_client { size_t pos; };
 static struct mock_client mock;
 
-bool sebastian_cfg_get_bool(const char *key, bool fallback) { (void)fallback; assert(!strcmp(key, "insecure_http")); return insecure; }
+bool chasqui_cfg_get_bool(const char *key, bool fallback) { (void)fallback; assert(!strcmp(key, "insecure_http")); return insecure; }
 int esp_crt_bundle_attach(void *p) { (void)p; return 0; }
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *cfg) {
     assert(!strcmp(cfg->url, endpoint));
@@ -68,7 +68,7 @@ static void reset(const char *body) {
 }
 static int run_offer(const char *offer, char *answer, size_t answer_size) {
     char conv[64] = "stale";
-    int rc = sebastian_live_session_create(endpoint, "test-device-secret", offer, answer, answer_size, conv, sizeof(conv));
+    int rc = chasqui_live_session_create(endpoint, "test-device-secret", offer, answer, answer_size, conv, sizeof(conv));
     if (initialized) assert(closed && cleaned);
     if (rc) assert(!answer[0]);
     return rc;
@@ -85,7 +85,7 @@ int main(void) {
     reset(ok);
     char answer[4096] = "";
     char conv[64] = "";
-    assert(sebastian_live_session_create(endpoint, "test-device-secret", OFFER, answer, sizeof(answer), conv, sizeof(conv)) == 0);
+    assert(chasqui_live_session_create(endpoint, "test-device-secret", OFFER, answer, sizeof(answer), conv, sizeof(conv)) == 0);
     assert(!strcmp(answer, "v=0\r\no=answer\r\n"));
     assert(!strcmp(conv, "0f8c-11aa"));
     assert(!strcmp(written, "{\"sdp\":\"v=0\\r\\no=- 1 1 IN IP4 0.0.0.0\\r\\ns=-\\r\\na=\\\"quoted\\\"\\\\x\\r\\n\"}"));
@@ -120,7 +120,7 @@ int main(void) {
     reset("{\"transport\":\"gpt_live\",\"sdp\":\"v=0\\r\\n\",\"conversationId\":\"../x\"}");
     conv[0] = 'x';
     answer[0] = '\0';
-    assert(sebastian_live_session_create(endpoint, "test-device-secret", OFFER, answer, sizeof(answer), conv, sizeof(conv)) == 0);
+    assert(chasqui_live_session_create(endpoint, "test-device-secret", OFFER, answer, sizeof(answer), conv, sizeof(conv)) == 0);
     assert(!conv[0]);
 
     // Local validation happens before any connection is opened.
@@ -129,17 +129,17 @@ int main(void) {
     char empty_answer[16] = "";
     reset(ok); assert(run_offer("", empty_answer, sizeof(empty_answer)) == -1);
     reset(ok); assert(run_offer("v=0\x01", answer, sizeof(answer)) == -6); assert(!initialized);
-    char *huge = malloc(SEBASTIAN_LIVE_SDP_MAX + 2);
-    memset(huge, 'a', SEBASTIAN_LIVE_SDP_MAX + 1);
-    huge[SEBASTIAN_LIVE_SDP_MAX + 1] = '\0';
+    char *huge = malloc(CHASQUI_LIVE_SDP_MAX + 2);
+    memset(huge, 'a', CHASQUI_LIVE_SDP_MAX + 1);
+    huge[CHASQUI_LIVE_SDP_MAX + 1] = '\0';
     reset(ok); assert(run_offer(huge, answer, sizeof(answer)) == -6); assert(!initialized);
     free(huge);
 
     // The quoting helper itself.
     char q[16];
-    assert(sebastian_json_quote("a\"b", q, sizeof(q)) == 6 && !strcmp(q, "\"a\\\"b\""));
-    assert(sebastian_json_quote("abcdefghijklmnop", q, sizeof(q)) == 0);
-    assert(sebastian_json_quote("\x02", q, sizeof(q)) == 0);
+    assert(chasqui_json_quote("a\"b", q, sizeof(q)) == 6 && !strcmp(q, "\"a\\\"b\""));
+    assert(chasqui_json_quote("abcdefghijklmnop", q, sizeof(q)) == 0);
+    assert(chasqui_json_quote("\x02", q, sizeof(q)) == 0);
 
     puts("live session HTTP tests passed");
     return 0;

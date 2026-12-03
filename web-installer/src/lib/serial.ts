@@ -18,8 +18,8 @@ export type LoadResult =
 export type LogFn = (line: string) => void;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const GET_CMD = "sebastian.config.get";
-const DUMP_PREFIX = "sebastian.config.dump ";
+const GET_CMD = "chasqui.config.get";
+const DUMP_PREFIX = "chasqui.config.dump ";
 
 // The reply arrives in USB chunks, so a regex on the growing buffer would
 // accept the first `}` it sees (the end of the `wifi` block) as the end of the
@@ -70,7 +70,7 @@ async function readFor(
 
 const safeSerialLine = (text: string) => {
   const line = text.split(/[\r\n]+/).filter(Boolean).slice(-1)[0] ?? "";
-  return /sebastian\.config\.(dump|v1)|password|secret|"token"/i.test(line)
+  return /chasqui\.config\.(dump|v1)|password|secret|"token"/i.test(line)
     ? "[configuration/credential output omitted]" : line;
 };
 
@@ -136,14 +136,14 @@ export async function loadConfig(log: LogFn = () => {}): Promise<LoadResult> {
     for (let attempt = 1; attempt <= 3; attempt++) {
       log(`Pidiendo la config guardada${attempt > 1 ? ` — reintento ${attempt}` : ""}…`);
       await writeLine(p, GET_CMD);
-      const reply = await readFor(p, 3000, (b) => findDump(b) !== undefined || /sebastian\.config\.err/.test(b));
+      const reply = await readFor(p, 3000, (b) => findDump(b) !== undefined || /chasqui\.config\.err/.test(b));
       const raw = findDump(reply);
       if (raw !== undefined) {
         const dump = parseDump(raw);
         log(`✓ Config recibida. La placa mantiene el puerto ${HOLD_AFTER_LOAD_MS / 1000} s.`);
         return { status: "ok", dump };
       }
-      const err = reply.match(/sebastian\.config\.err\s*([^\r\n]*)/);
+      const err = reply.match(/chasqui\.config\.err\s*([^\r\n]*)/);
       if (err) {
         log(`✗ Error de la placa: ${err[1].trim()}`);
         await closeLink();
@@ -187,12 +187,12 @@ export async function sendConfig(
       log(`Escribiendo config (${payload.length + 1} bytes)${attempt > 1 ? ` — reintento ${attempt}` : ""}…`);
       await writeLine(p, payload);
       log("Esperando respuesta del firmware…");
-      const reply = await readFor(p, 4000, (b) => /sebastian\.config\.(ok|err)/.test(b));
-      if (reply.includes("sebastian.config.ok")) {
-        log("✓ Recibido: sebastian.config.ok");
+      const reply = await readFor(p, 4000, (b) => /chasqui\.config\.(ok|err)/.test(b));
+      if (reply.includes("chasqui.config.ok")) {
+        log("✓ Recibido: chasqui.config.ok");
         return { status: "ok" };
       }
-      const err = reply.match(/sebastian\.config\.err\s*([^\r\n]*)/);
+      const err = reply.match(/chasqui\.config\.err\s*([^\r\n]*)/);
       if (err) {
         log(`✗ Rechazado: ${err[1].trim() || "error"}`);
         return { status: "rejected", reason: err[1].trim() || "error" };

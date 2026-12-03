@@ -9,7 +9,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "sebastian.config.v1"
+      "const": "chasqui.config.v1"
     },
     "mode": {
       "enum": [
