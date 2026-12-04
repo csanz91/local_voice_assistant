@@ -32,7 +32,8 @@ pub const Connection = enum { connecting, connected, ended };
 /// Standard lk.agent.state classified from the pinned participant attributes.
 pub const AgentState = enum { speaking, quiet, thinking, interrupted, close };
 
-pub const CloseReason = enum { disconnected, agent_close, silence, max_duration };
+/// wake_stop: the user said the wake word during the call — hang up.
+pub const CloseReason = enum { disconnected, agent_close, silence, max_duration, wake_stop };
 
 /// Observations the shell samples at each 10ms tick. These stay polled rather
 /// than event-driven on purpose: mic level and render peak are produced on hot
@@ -74,7 +75,8 @@ pub const Actions = struct {
     /// Connected + roomio publication + local mic SID: stop wake capture,
     /// send native pre-roll, start the live microphone, report the result.
     handoff: bool = false,
-    /// Wake word heard over agent speech: publish reliable request-correlated wake control.
+    /// Version-2 wake control (interrupt the agent, keep the call). Nothing sets
+    /// it now: an in-call wake word ends the call instead (wake_stop).
     publish_barge: bool = false,
     /// mic_src.setAgentSpeaking — the half-duplex gate.
     mic_gate: ?bool = null,
@@ -120,11 +122,7 @@ pub const State = struct {
         switch (event) {
             .wake_result => return .{},
             .tick => |t| return self.stepTick(t),
-            .local_wake => {
-                self.agent_speaking = false;
-                self.timing.markVoiceActivity();
-                return .{ .publish_barge = true, .flush_render = true, .mic_gate = false };
-            },
+            .local_wake => return self.stopByWake(),
             .agent_state => |s| return self.stepAgentState(s),
             .agent_active => |active| {
                 self.agent_ready = active;
@@ -181,14 +179,9 @@ pub const State = struct {
             self.echo_window = @max(self.echo_window, self.last_level);
         }
 
-        if (t.barge_request) {
-            // mic_src already dropped its own gate at detection; no mic_gate
-            // action here (1:1 with the old publishBargeRequest).
-            self.agent_speaking = false;
-            self.timing.markVoiceActivity(); // the user is about to talk
-            out.publish_barge = true;
-            out.flush_render = true;
-        }
+        // Same outcome as the local_wake event; returns before any other
+        // phase or close decision can overwrite wake_stop.
+        if (t.barge_request) return self.stopByWake();
 
         if (self.timing.tick % AEC_LOG_PERIOD_TICKS == AEC_LOG_OFFSET_TICKS) {
             out.log_aec = .{
@@ -224,6 +217,15 @@ pub const State = struct {
             self.timing.tick += 1;
         }
         return out;
+    }
+
+    /// The wake word during a call ends it. The shell has already closed the
+    /// receive gate; flush the queued reply so the speaker stops now, not after
+    /// the graceful close. The teardown that follows stops the mic.
+    fn stopByWake(self: *State) Actions {
+        self.agent_speaking = false;
+        self.phase = .{ .done = .wake_stop };
+        return .{ .flush_render = true };
     }
 
     fn notePrerollResult(self: *State, ok: bool) void {

@@ -136,15 +136,37 @@ pub fn stop() void {
 // same way Alexa's own name barges in. Shares the decimator and model state
 // with the idle task; only valid while that task is stopped (session active).
 
+// In-call telemetry, separate from the idle task's (a local in wwTask): one
+// summary per armed window, so "never armed", "armed but scored low" and
+// "fired" are distinguishable in the field log. Capture task only.
+var barge_telemetry = Telemetry{ .label = "barge " };
+// Wall clock of the previous bargeFeed call; 0 = first call of this window.
+var barge_last_us: i64 = 0;
+
 /// Reset detector state for a fresh barge-in window. Call at each gate-on.
 pub fn bargeReset() void {
+    barge_telemetry.flush("window");
+    barge_last_us = 0;
     resetDecimator();
     mww_reset();
+    log.info("barge: detector armed", .{});
+}
+
+/// The detector is not listening (window over, muted or already fired):
+/// print the pending window summary once. Cheap when nothing is pending.
+pub fn bargeIdle() void {
+    barge_telemetry.flush("window");
+    barge_last_us = 0;
 }
 
 /// Feed gated stereo I2S pairs (any length) through the detector.
 /// Returns true when the wake word fires.
 pub fn bargeFeed(stereo: []const i32) bool {
+    // Capture-task cadence: how late each call is relative to the previous
+    // one (the DMA holds 30ms; continuous in-call inference must fit in it).
+    const now = c.esp_timer_get_time();
+    var gap_us: i64 = if (barge_last_us == 0) 0 else now - barge_last_us;
+    barge_last_us = now;
     var hit = false;
     var off: usize = 0;
     const pairs_total = stereo.len / 2;
@@ -155,7 +177,10 @@ pub fn bargeFeed(stereo: []const i32) bool {
         const pairs: usize = @min(PAIRS_48K, pairs_total - off);
         @memcpy(i2s_buf[0 .. pairs * 2], stereo[off * 2 .. (off + pairs) * 2]);
         const chunk = decimateChunk(pairs);
+        const t0 = c.esp_timer_get_time();
         if (mww_feed(&pcm_buf, @intCast(chunk.samples))) hit = true;
+        barge_telemetry.tick(chunk.peak, chunk.mean, c.esp_timer_get_time() - t0, gap_us);
+        gap_us = 0; // only the first chunk of a call carries the gap
         off += pairs;
     }
     return hit;
@@ -197,6 +222,8 @@ fn decimateChunk(got_pairs: usize) decimator.Result {
 /// visible in the serial), plus a 5s summary of audio peak and max probability
 /// so "no signal" and "model never fires" are distinguishable in the field.
 const Telemetry = struct {
+    /// Log prefix: "" for the idle task, "barge " for the in-call detector.
+    label: []const u8 = "",
     max_prob: f32 = 0,
     peak_pcm: i32 = 0,
     frames: u32 = 0,
@@ -208,7 +235,7 @@ const Telemetry = struct {
         const prob = mww_last_prob();
         if (prob > 0.30 and prob > self.max_prob) {
             const pct: u32 = @intFromFloat(prob * 100.0);
-            log.info("prob spike: {d}%", .{pct});
+            log.info("{s}prob spike: {d}%", .{ self.label, pct });
         }
         self.max_prob = @max(self.max_prob, prob);
         self.peak_pcm = @max(self.peak_pcm, chunk_peak);
@@ -216,14 +243,18 @@ const Telemetry = struct {
         self.gap_max_us = @max(self.gap_max_us, gap_us);
         if (@abs(chunk_mean) > @abs(self.dc_worst)) self.dc_worst = chunk_mean;
         self.frames += 1;
-        if (self.frames >= 500) { // 500 × 10ms = 5s
-            const pct: u32 = @intFromFloat(self.max_prob * 100.0);
-            log.info("5s window: pcm peak={d} max prob={d}% feed_max={d}us gap_max={d}us dc={d} stack_free_min={d}B", .{
-                self.peak_pcm,                       pct, self.feed_max_us, self.gap_max_us, self.dc_worst,
-                c.uxTaskGetStackHighWaterMark(null),
-            });
-            self.* = .{};
-        }
+        if (self.frames >= 500) self.flush("5s window"); // 500 × 10ms = 5s
+    }
+
+    /// Print the summary of what was fed since the last one, then start over.
+    fn flush(self: *Telemetry, what: []const u8) void {
+        if (self.frames == 0) return;
+        const pct: u32 = @intFromFloat(self.max_prob * 100.0);
+        log.info("{s}{s}: ms={d} pcm peak={d} max prob={d}% feed_max={d}us gap_max={d}us dc={d} stack_free_min={d}B", .{
+            self.label,                          what, self.frames * 10, self.peak_pcm, pct, self.feed_max_us, self.gap_max_us, self.dc_worst,
+            c.uxTaskGetStackHighWaterMark(null),
+        });
+        self.* = .{ .label = self.label };
     }
 };
 

@@ -31,7 +31,10 @@ Pendiente de validar en placa con `ok_chaski`:
 - `feed_max` y `gap_max` en la telemetría de 5 s. El modelo pesa 2,3 veces más
   e infiere 1,5 veces más a menudo, y la DMA I2S solo retiene 30 ms.
 - La arena realmente usada.
-- Barge-in durante sesión.
+- «ok chaski» durante la llamada: cuelga (cierre `wake_stop`), no interrumpe.
+  Solo escucha mientras el agente habla (o con el micro cerrado en half-duplex).
+  Las líneas `barge window`/`barge prob spike` del log dan la probabilidad
+  por ventana para ver si el modelo detecta la palabra sobre el eco.
 - Que el *replay* de GPT-Live no arrastre el final de «chaski». Ese
   `WAKE_LEAD_MS = 200` se ajustó con `okay_nabu`.
 

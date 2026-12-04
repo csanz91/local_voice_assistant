@@ -311,11 +311,12 @@ fn audioReceiveFilter(ctx: ?*anyopaque) callconv(.c) bool {
 }
 fn onLocalWake() void {
     if (active_generation.load(.acquire) == 0) return;
-    // Drop incoming audio at the transport/renderer boundary immediately. The
-    // event wakes the session task to flush queued PCM and send control.
-    // GPT-Live has no wake-control protocol: it hears the user and yields on
-    // its own, so only the queued reply is flushed and the gate stays open.
-    if (transport == .livekit) receive_gate.store(true, .release);
+    // The wake word during a call ends it. Drop incoming audio at the
+    // transport/renderer boundary immediately (both transports: the GPT-Live
+    // graceful close waits for session.closed, and the reply must not keep
+    // playing meanwhile). The event wakes the session task to flush queued PCM
+    // and tear the session down.
+    receive_gate.store(true, .release);
     pushEvent(.local_wake);
 }
 fn publishBargeIn() void {
@@ -388,6 +389,44 @@ var live_tracker = live.Tracker{};
 // it for a log line is created after, so no atomic is needed.
 var wake_detected_us: i64 = 0;
 
+/// Event types this firmware does not act on, logged once per session each so
+/// the field log shows what GPT-Live actually sends (e.g. whether there is an
+/// interruption/cancel event to flush the speaker on). Peer thread only; reset
+/// in openSessionForWake before the peer thread exists.
+const SeenTypes = struct {
+    const MAX = 24;
+    const LEN = 48;
+    names: [MAX][LEN]u8 = undefined,
+    lens: [MAX]u8 = [_]u8{0} ** MAX,
+    count: usize = 0,
+    full_logged: bool = false,
+
+    /// True the first time this type is seen in the session.
+    fn firstSighting(self: *SeenTypes, type_name: []const u8) bool {
+        const key = type_name[0..@min(type_name.len, LEN)];
+        for (self.names[0..self.count], self.lens[0..self.count]) |*name, n| {
+            if (std.mem.eql(u8, name[0..n], key)) return false;
+        }
+        if (self.count == MAX) {
+            if (self.full_logged) return false;
+            self.full_logged = true;
+            log.info("live event: more than {d} unhandled types, logging no more", .{MAX});
+            return false;
+        }
+        @memcpy(self.names[self.count][0..key.len], key);
+        self.lens[self.count] = @intCast(key.len);
+        self.count += 1;
+        return true;
+    }
+};
+var live_seen_types = SeenTypes{};
+
+fn logUnhandledLiveEvent(event: []const u8) void {
+    const type_name = live.eventType(event) orelse "(untyped)";
+    if (!live_seen_types.firstSighting(type_name)) return;
+    log.info("live event (unhandled, first of type): {s}", .{event[0..@min(event.len, 240)]});
+}
+
 fn onLiveEvent(json: [*]const u8, len: usize, ctx: ?*anyopaque) callconv(.c) void {
     if (!currentCallback(ctx)) return;
     const event = json[0..len];
@@ -404,7 +443,8 @@ fn onLiveEvent(json: [*]const u8, len: usize, ctx: ?*anyopaque) callconv(.c) voi
             pushEvent(.{ .agent_state = .close });
         },
         .failed => log.warn("live session error: {s}", .{event[0..@min(event.len, 240)]}),
-        .input_activity, .ignored => {},
+        .input_activity => {},
+        .ignored => logUnhandledLiveEvent(event),
     }
 }
 
@@ -739,6 +779,7 @@ fn openSessionForWake(audio: AudioPipeline, conn: ?token.Connection, wake_id: u3
     live_output.store(false, .release);
     live_backend.store(false, .release);
     live_tracker = .{};
+    live_seen_types = .{};
     active_generation.store(callback_generation, .release);
     // Budget: max session + connect/close margin. Disarmed after teardown;
     // if anything below wedges, the watchdog reboots us back to listening.
@@ -867,6 +908,7 @@ fn logSessionClose(st: *const reducer.State, reason: reducer.CloseReason, raw_st
             st.last_level, reducer.VOICE_LEVEL, quiet_ms,
         }),
         .max_duration => log.info("session max duration reached ({d} ms) — closing", .{SESSION_MAX_TICKS * SESSION_TICK_MS}),
+        .wake_stop => log.info("session ended by wake word", .{}),
     }
 }
 

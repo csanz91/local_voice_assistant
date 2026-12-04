@@ -1102,18 +1102,20 @@ test "reducer interrupted flushes the render FIFO but is not user activity" {
     try std.testing.expectEqual(last_voice, st.timing.last_voice_tick);
 }
 
-test "reducer barge-in publishes the interrupt and counts as voice activity" {
+test "reducer barge tick ends the call by wake word, never publishes wake control" {
     var st = liveSession();
     _ = st.step(.{ .agent_state = .speaking });
 
     const a = st.step(.{ .tick = .{ .connection = .connected, .barge_request = true } });
 
-    try std.testing.expect(a.publish_barge);
-    // mic_src already dropped its own gate at detection — no gate action.
-    try std.testing.expectEqual(@as(?bool, null), a.mic_gate);
+    try std.testing.expect(a.flush_render);
+    try std.testing.expect(!a.publish_barge);
     try std.testing.expect(!st.agent_speaking);
-    // The barge tick itself is voice activity (the user is about to talk).
-    try std.testing.expectEqual(st.timing.tick - 1, st.timing.last_voice_tick);
+    try std.testing.expectEqual(reducer.CloseReason.wake_stop, st.phase.done);
+    // A concurrent disconnect in the same tick cannot overwrite the reason.
+    var st2 = liveSession();
+    _ = st2.step(.{ .tick = .{ .connection = .ended, .barge_request = true } });
+    try std.testing.expectEqual(reducer.CloseReason.wake_stop, st2.phase.done);
 }
 
 test "native handoff requires local microphone SID and roomio track, never retries a partial stream" {
@@ -1235,12 +1237,17 @@ test "wake drain deadline follows elapsed time under delayed ticks" {
     try std.testing.expectEqual(device_voice.Drain.Action.close, d.advance(5000, false));
 }
 
-test "local wake immediately flushes renderer and opens mic before remote ACK" {
+test "local wake during a call flushes the renderer and ends the session" {
     var st = liveSession();
     _ = st.step(.{ .agent_state = .speaking });
     const action = st.step(.local_wake);
-    try std.testing.expect(action.flush_render and action.publish_barge);
-    try std.testing.expectEqual(@as(?bool, false), action.mic_gate);
+    try std.testing.expect(action.flush_render);
+    try std.testing.expect(!action.publish_barge); // no v2 wake control, no drain
+    try std.testing.expectEqual(reducer.CloseReason.wake_stop, st.phase.done);
+    // Terminal: later events (a late agent state, a tick) change nothing.
+    const after = st.step(.{ .agent_state = .speaking });
+    try std.testing.expect(!after.flush_render and after.mic_gate == null);
+    try std.testing.expectEqual(reducer.CloseReason.wake_stop, st.phase.done);
 }
 
 test "wake detection operates during full duplex speech and half duplex tail, respects mute and once per burst" {
@@ -1298,7 +1305,8 @@ test "callback mailbox latches wake once and retains matching ACK without queue 
     var st = liveSession();
     try std.testing.expect(snapshot.local_wake);
     const action = st.step(.local_wake);
-    try std.testing.expect(action.flush_render and action.publish_barge);
+    try std.testing.expect(action.flush_render);
+    try std.testing.expectEqual(reducer.CloseReason.wake_stop, st.phase.done);
     try std.testing.expect(!mailbox.take().local_wake); // no replay of prior wake
     var drain = device_voice.Drain{};
     drain.start();

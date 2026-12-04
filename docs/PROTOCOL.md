@@ -129,6 +129,13 @@ issues no other participant tokens for that private call.
 
 ## Wake interruption (control version 2)
 
+> **Unused by the current firmware.** Since 2026-12-04 the wake word heard
+> during a call **ends the call** on the device: it closes the receive gate,
+> flushes the queued reply and tears the session down (close reason
+> `wake_stop`). It no longer sends `iotcloud.device.wake`, so the agent sees
+> an ordinary device disconnect. The version-2 exchange below is kept for
+> reference and is still implemented on both sides, but nothing triggers it.
+
 Both duplex profiles detect the local wake word while the agent is speaking.
 The device immediately blocks incoming speaker audio and flushes queued PCM,
 then reliably sends to the pinned agent on `iotcloud.device.wake`:

@@ -196,7 +196,7 @@ pub fn setAgentSpeaking(v: bool) void {
     _ = gate.setAgentSpeaking(v);
 }
 
-/// True once when "Sebastián" was heard over the agent's speech. app.zig
+/// True once when the wake word was heard over the agent's speech. app.zig
 /// polls this from the session loop and relays the interrupt to the agent.
 pub fn takeBargeRequest() bool {
     return barge_flag.swap(false, .monotonic);
@@ -389,18 +389,19 @@ fn agentGateActive() bool {
 }
 
 fn detectBargeIn(got: usize, agent_gated: bool) void {
-    if (!wake_detector.enabled(isMuted(), agent_gated)) return;
+    if (!wake_detector.enabled(isMuted(), agent_gated)) return wakeword.bargeIdle();
     if (got == 0) return;
 
     if (agent_gated) trackGatedPeak(got); // residual echo the AEC left, invisible in mic_level
     if (!wakeword.bargeFeed(read_buf[0 .. got * 2])) return;
 
+    wakeword.bargeIdle(); // summary of the window that fired, before teardown
     wake_detector.detected();
     gate.agent_speaking = false;
     gate.speak_hangover = 0;
     barge_flag.store(true, .monotonic); // fallback if the callback queue is full
     if (on_local_wake) |notify| notify();
-    log.info("barge-in: wake word heard over agent speech", .{});
+    log.info("in-call wake word heard — ending session", .{});
 }
 
 fn writeGatedFrame(out: [*]i16, total: usize) void {
