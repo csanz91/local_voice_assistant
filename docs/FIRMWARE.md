@@ -33,6 +33,8 @@ que una prueba de un módulo puro no puede detectar.
 | `provisioning.c` | Lectura/escritura de configuración, NVS y conexión/reversión WiFi. |
 | `xvf_ui.zig` | Anillo de estados y mute físico. |
 | `log.zig` / `syslog_sink.c` / `coredump_report.c` | Logs, syslog y diagnóstico de pánicos. |
+| `device_mqtt.c` / `announce.c` | Conexión MQTT con IotCloud: presencia, recordatorios hablados y peticiones OTA. |
+| `ota.c` / `ota_policy.h` | Actualizaciones OTA con rollback del bootloader; ver [OTA](OTA.md). |
 | `core/` | Lógica pura de sesión, compuerta, perfiles, arbitraje USB y DSP. |
 
 ## Arranque y modos
@@ -48,7 +50,7 @@ El perfil USB funciona sin sesiones ni agente remoto.
 
 La contabilidad de arranques puede seleccionar un perfil agente de recuperación
 en memoria tras tres fallos; no sobrescribe la preferencia guardada. Esto no es
-un sistema OTA ni garantiza recuperación de cada fallo de hardware.
+un mecanismo de OTA (ver [OTA](OTA.md)) ni garantiza recuperación de cada fallo de hardware.
 
 ## Audio y memoria
 

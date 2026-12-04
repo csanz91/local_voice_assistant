@@ -37,7 +37,7 @@ required for the disposable tests.
 See [TESTING](TESTING.md), [integration validation](docs/IMPLEMENTATION_VALIDATION.md),
 [Phase 1 validation](docs/PHASE1_VALIDATION.md),
 [hardware](docs/HARDWARE.md), [audio architecture](docs/ARCHITECTURE.md),
-[profiles](docs/PROFILES.md), [USB mic](docs/USB_MIC.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
+[profiles](docs/PROFILES.md), [USB mic](docs/USB_MIC.md), [OTA updates](docs/OTA.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 
 Original project attribution remains in [LICENSE](LICENSE). Dependency licenses
 and the embedded XVF/model assets are retained; the SDK patch is documented in

@@ -1,6 +1,12 @@
 # Name,   Type, SubType, Offset,  Size, Flags
-nvs,      data, nvs,     0x9000,  0x6000,
-phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 4M,
+# nvs and phy_init must keep these offsets: NVS holds the provisioning (WiFi,
+# device secret, MQTT token), and moving it would wipe it on the next USB flash.
+nvs,      data, nvs,      0x9000,   0x6000,
+phy_init, data, phy,      0xf000,   0x1000,
+# Two app slots for OTA (ota.c); the bootloader rolls back to the other one if a
+# new image isn't confirmed. Image ~2.9 MB; each slot 3.875 MB.
+ota_0,    app,  ota_0,    0x10000,  0x3E0000,
+ota_1,    app,  ota_1,    0x3F0000, 0x3E0000,
+otadata,  data, ota,      0x7D0000, 0x2000,
 # Panic core dump (ELF, CRC32); read back + logged over syslog at boot (coredump_report.c).
-coredump, data, coredump, 0x410000, 64K,
+coredump, data, coredump, 0x7E0000, 64K,

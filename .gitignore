@@ -24,3 +24,4 @@ docs/installer/
 __pycache__/
 *.pyc
 .DS_Store
+device.log

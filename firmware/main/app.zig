@@ -691,6 +691,8 @@ fn waitForWakeWord() void {
         // Spoken reminder from IoTCloud (announce.c): only here, while idle,
         // so it never shares the speaker with a session.
         _ = c.chasqui_announce_poll(board.i2sTx());
+        // Firmware update (ota.c): also only while idle. Restarts on success.
+        if (c.chasqui_ota_ready()) installUpdate();
         c.vTaskDelay(IDLE_POLL_MS);
     }
     wake_detected_us = c.esp_timer_get_time();
@@ -989,9 +991,23 @@ fn drainAndResetSpeaker() void {
     log.info("speaker drained in {d} ms, renderer reset", .{elapsed});
 }
 
+/// Download and install a firmware update (ota.c) with wake detection stopped
+/// and the ring on THINKING. Restarts on success; on failure (already reported
+/// over MQTT) detection resumes.
+fn installUpdate() void {
+    wakeword.stop();
+    xvf_ui.setState(.thinking);
+    log.info("installing firmware update — wake word paused", .{});
+    c.chasqui_ota_run();
+    startWakeDetection();
+}
+
 fn runWakeCycle(audio: AudioPipeline) void {
     startWakeDetection();
     waitForWakeWord();
+    // A pending OTA rollback waits for the session to end.
+    c.chasqui_ota_set_session_active(true);
+    defer c.chasqui_ota_set_session_active(false);
 
     // The wake task keeps draining I2S into the pre-roll ring through token fetch
     // and connect; LiveKit remains disconnected here, so IDLE costs zero minutes.
@@ -1010,6 +1026,9 @@ fn runWakeCycle(audio: AudioPipeline) void {
 const USB_PROVISION_WINDOW_MS: u32 = 5000;
 
 export fn app_main() callconv(.c) void {
+    // First: a new OTA image must reach its confirm-or-roll-back verdict even
+    // if anything below halts the agent.
+    c.chasqui_ota_boot();
     if (!device_identity.init()) {
         log.err("device identity initialization failed — halting", .{});
         return;
@@ -1083,11 +1102,16 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
         return;
     };
 
+    // Network is up: start mirroring logs to the remote syslog server, so the
+    // device's serial output reaches Loki even though nothing reads its UART in
+    // prod (power + WiFi only). No-op if syslog_ip is unprovisioned.
+    c.chasqui_syslog_start();
     logResetReason();
+    c.chasqui_ota_log_running(); // version + slot, now that syslog carries it
     // Generate the DTLS certificate once, off the wake-to-answer path.
     if (transport == .gpt_live) c.live_peer_prepare();
     c.chasqui_coredump_report();
-    _ = c.chasqui_announce_start(); // no-op until provisioned
+    _ = c.chasqui_mqtt_start(); // IotCloud: presence, reminders, OTA; no-op until provisioned
 
     if (wakeword.init()) {
         health.ww = true;
@@ -1100,6 +1124,7 @@ fn runAgent(xvf_ok: bool, aec_configured: bool) void {
 
     if (health.ok()) {
         log.info("BOOT OK — XVF master, codecs, mic+speaker, model loaded", .{});
+        c.chasqui_ota_note_healthy(); // half of a new image's confirmation (ota.c)
     } else {
         log.err("BOOT DEGRADED — xvf={} codecs={} audio={} ww={}", .{
             health.xvf, health.codecs, health.audio, health.ww,

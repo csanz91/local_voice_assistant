@@ -46,7 +46,7 @@ def prepare_config(cfg: object) -> dict:
     if not isinstance(cfg, dict) or cfg.get("schema") != "chasqui.config.v1":
         raise ValueError("el JSON debe llevar schema=chasqui.config.v1")
     cfg = {k: v for k, v in cfg.items() if k in {
-        "schema", "mode", "wifi", "livekit", "audio", "session",
+        "schema", "mode", "wifi", "livekit", "telemetry", "audio", "session",
         "device", "profiles", "activeProfile", "announce",
     }}
     # Spoken reminders: the firmware validates the URL, token and topic.
@@ -95,6 +95,7 @@ def prepare_config(cfg: object) -> dict:
         cfg["livekit"] = lk
     for section, fields in {
         "wifi": ("ssid", "password"),
+        "telemetry": ("syslogIp", "syslogPort"),
         "audio": ("fullDuplex", "fixedBeam", "fixedBeamAzimuthDeg"),
         "session": ("silenceTimeoutMs", "voiceLevel"),
     }.items():

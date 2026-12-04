@@ -287,6 +287,16 @@ bool chasqui_provisioning_store_config(cJSON *root) {
         cJSON *vl = cJSON_GetObjectItem(sess, "voiceLevel");
         if (cJSON_IsNumber(vl) && vl->valueint > 0) nvs_set_i32(h, "voice_lvl", (int32_t)vl->valueint);
     }
+    // Optional telemetry: UDP syslog receiver for the device's logs (the firmware
+    // ships ESP_LOG here since nothing reads its serial in prod). syslog_sink.c
+    // reads these at boot; absent ⇒ the sink stays off.
+    cJSON *tel = cJSON_GetObjectItem(root, "telemetry");
+    if (ok && cJSON_IsObject(tel)) {
+        cJSON *sip = cJSON_GetObjectItem(tel, "syslogIp");
+        if (cJSON_IsString(sip)) nvs_set_str(h, "syslog_ip", sip->valuestring);
+        cJSON *sport = cJSON_GetObjectItem(tel, "syslogPort");
+        if (cJSON_IsNumber(sport)) nvs_set_i32(h, "syslog_port", (int32_t)sport->valueint);
+    }
     // Operating mode + audio behaviour (config.zig::load reads these at boot).
     cJSON *mode = cJSON_GetObjectItem(root, "mode");
     if (ok && cJSON_IsString(mode)) nvs_set_str(h, "mode", mode->valuestring);

@@ -1,4 +1,5 @@
-// Spoken reminders: see announce.h. The MQTT callback only queues clip ids;
+// Spoken reminders: see announce.h. device_mqtt.c hands each message on the
+// announce topic to chasqui_announce_handle(), which only queues clip ids;
 // downloading and playing happen on the agent task, between wake checks, so
 // a reminder never competes with a live session for the speaker.
 #include "announce.h"
@@ -10,7 +11,6 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "mqtt_client.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,12 +23,6 @@ static const char *TAG = "announce";
 #define PLAY_FRAMES 240
 #define VOLUME_PERCENT 80 // the device sits right by the door
 
-// esp-mqtt keeps pointers into its config for the client's lifetime.
-static char mqtt_url[256];
-static char mqtt_token[1025];
-static char topic[201];
-static esp_mqtt_client_handle_t client;
-
 static portMUX_TYPE pending_lock = portMUX_INITIALIZER_UNLOCKED;
 static char pending[QUEUE_LEN][CLIP_ID_LEN + 1];
 static unsigned pending_head, pending_count;
@@ -40,75 +34,22 @@ static bool clip_id_valid(const char *data, int len) {
     return true;
 }
 
-static void on_mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
-    esp_mqtt_event_handle_t event = data;
-    switch ((esp_mqtt_event_id_t)id) {
-    case MQTT_EVENT_CONNECTED:
-        if (esp_mqtt_client_subscribe(client, topic, 1) < 0) ESP_LOGW(TAG, "subscribe failed");
-        else ESP_LOGI(TAG, "listening for announcements");
-        break;
-    case MQTT_EVENT_DISCONNECTED:
-        ESP_LOGW(TAG, "broker disconnected; esp-mqtt reconnects");
-        break;
-    case MQTT_EVENT_DATA:
-        // A clip id fits in one event; anything longer is not ours.
-        if (event->topic_len != (int)strlen(topic) || memcmp(event->topic, topic, event->topic_len) != 0 ||
-            event->current_data_offset != 0 || !clip_id_valid(event->data, event->data_len)) {
-            ESP_LOGW(TAG, "ignored a malformed announcement");
-            break;
-        }
-        portENTER_CRITICAL(&pending_lock);
-        const bool queued = pending_count < QUEUE_LEN;
-        if (queued) {
-            char *slot = pending[(pending_head + pending_count++) % QUEUE_LEN];
-            memcpy(slot, event->data, CLIP_ID_LEN);
-            slot[CLIP_ID_LEN] = '\0';
-        }
-        portEXIT_CRITICAL(&pending_lock);
-        if (queued) ESP_LOGI(TAG, "announcement queued");
-        else ESP_LOGW(TAG, "announcement queue full; dropped");
-        break;
-    default:
-        break;
+void chasqui_announce_handle(const char *data, int len) {
+    // A clip id fits in one event; anything longer is not ours.
+    if (!clip_id_valid(data, len)) {
+        ESP_LOGW(TAG, "ignored a malformed announcement");
+        return;
     }
-}
-
-bool chasqui_announce_start(void) {
-    if (client) return true;
-    if (!chasqui_get_announce_config(mqtt_url, sizeof(mqtt_url), mqtt_token, sizeof(mqtt_token), topic,
-                                     sizeof(topic))) {
-        ESP_LOGI(TAG, "not provisioned; spoken reminders off");
-        return false;
+    portENTER_CRITICAL(&pending_lock);
+    const bool queued = pending_count < QUEUE_LEN;
+    if (queued) {
+        char *slot = pending[(pending_head + pending_count++) % QUEUE_LEN];
+        memcpy(slot, data, CLIP_ID_LEN);
+        slot[CLIP_ID_LEN] = '\0';
     }
-    if (!announce_mqtt_url_valid(mqtt_url) || !session_secret_valid(mqtt_token) || !announce_topic_valid(topic)) {
-        ESP_LOGE(TAG, "invalid announce config; spoken reminders off");
-        return false;
-    }
-    const esp_mqtt_client_config_t config = {
-        .broker.address.uri = mqtt_url,
-        .broker.verification.crt_bundle_attach = esp_crt_bundle_attach, // mqtts only
-        .credentials.username = mqtt_token, // EMQX: the JWT is the username
-        .credentials.authentication.password = "_",
-        .session.keepalive = 60,
-        .network.reconnect_timeout_ms = 10000,
-        // Internal RAM is scarce (TLS/WiFi DMA): small task stack and buffers.
-        .task.stack_size = 4096,
-        .buffer.size = 512,
-        .buffer.out_size = 512,
-    };
-    client = esp_mqtt_client_init(&config);
-    if (!client) {
-        ESP_LOGE(TAG, "mqtt client init failed");
-        return false;
-    }
-    esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, on_mqtt_event, NULL);
-    if (esp_mqtt_client_start(client) != ESP_OK) {
-        ESP_LOGE(TAG, "mqtt client start failed");
-        esp_mqtt_client_destroy(client);
-        client = NULL;
-        return false;
-    }
-    return true;
+    portEXIT_CRITICAL(&pending_lock);
+    if (queued) ESP_LOGI(TAG, "announcement queued");
+    else ESP_LOGW(TAG, "announcement queue full; dropped");
 }
 
 static bool take_pending(char out[CLIP_ID_LEN + 1]) {
@@ -205,7 +146,7 @@ static void play(i2s_chan_handle_t tx, const int16_t *pcm, size_t samples) {
 
 bool chasqui_announce_poll(i2s_chan_handle_t tx) {
     char clip[CLIP_ID_LEN + 1];
-    if (!client || !take_pending(clip)) return false;
+    if (!take_pending(clip)) return false;
     static char url[320];
     size_t samples = 0;
     int16_t *pcm = clip_url(clip, url, sizeof(url)) ? download(url, &samples) : NULL;

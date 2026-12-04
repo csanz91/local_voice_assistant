@@ -384,9 +384,21 @@ pub extern fn chasqui_provisioning_stop() void;
 pub extern fn chasqui_get_device_secret(out: [*]u8, size: usize) bool;
 pub extern fn chasqui_ensure_device_secret() bool;
 pub extern fn chasqui_session_create(endpoint: [*:0]const u8, device_id: [*:0]const u8, secret: [*:0]const u8, url_out: [*]u8, url_size: usize, token_out: [*]u8, token_size: usize, room_out: [*]u8, room_size: usize) c_int;
-/// Spoken reminders (announce.c): MQTT subscribe, then play while idle.
-pub extern fn chasqui_announce_start() bool;
+// Mirror ESP_LOG to a remote UDP syslog server (config in NVS). Call after the
+// network is up; no-op if syslog_ip is unprovisioned. See syslog_sink.c.
+pub extern fn chasqui_syslog_start() void;
+/// IotCloud MQTT connection (device_mqtt.c): presence, spoken reminders and
+/// OTA requests. No-op (false) until provisioned.
+pub extern fn chasqui_mqtt_start() bool;
+/// Spoken reminders (announce.c): play queued clips while idle.
 pub extern fn chasqui_announce_poll(tx: i2s_chan_handle_t) bool;
+/// Firmware updates (ota.c; see ota.h).
+pub extern fn chasqui_ota_boot() void;
+pub extern fn chasqui_ota_log_running() void;
+pub extern fn chasqui_ota_note_healthy() void;
+pub extern fn chasqui_ota_set_session_active(active: bool) void;
+pub extern fn chasqui_ota_ready() bool;
+pub extern fn chasqui_ota_run() void;
 pub extern fn chasqui_speaker_ensure_enabled(tx: i2s_chan_handle_t) bool;
 pub extern fn chasqui_get_token_url(out: [*]u8, out_size: usize) bool;
 
@@ -447,7 +459,9 @@ pub extern fn esp_codec_dev_read(dev: esp_codec_dev_handle_t, data: *anyopaque, 
 pub extern fn esp_codec_dev_close(dev: esp_codec_dev_handle_t) c_int;
 pub extern fn esp_timer_get_time() i64;
 pub extern fn esp_restart() noreturn;
-// esp_reset_reason_t (esp_system.h): the cause of the last reset.
+// esp_reset_reason_t (esp_system.h): the cause of the last reset. Logged over
+// syslog at boot because the ROM's own `rst:0x..` line and any panic backtrace
+// only reach the UART/USB-JTAG console, which nothing reads in the field.
 pub extern fn esp_reset_reason() c_int;
 // Logs the core dump left in flash by a previous panic (main/coredump_report.c).
 pub extern fn chasqui_coredump_report() void;

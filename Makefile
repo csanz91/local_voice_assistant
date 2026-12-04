@@ -1,5 +1,5 @@
-.PHONY: check fw-test fw-fmt fw-build fw-build-docker fw-flash flash protocol-test http-test
-check: fw-test sdk-test protocol-test http-test provisioning-test
+.PHONY: check fw-test fw-fmt fw-build fw-build-docker fw-flash flash protocol-test http-test ota-release ota-promote logs
+check: fw-test sdk-test protocol-test http-test provisioning-test ota-test
 
 .PHONY: sdk-test
 sdk-test:
@@ -24,6 +24,18 @@ fw-flash:
 flash:
 	tools/flash.sh "$${PORT:?set PORT to the identified ESP32 serial port}"
 
+# Over the air (docs/OTA.md): version from firmware/version.txt.
+# TARGET is a device id (or comma-separated ids), canary or early.
+ota-release:
+	tools/ota.sh release "$${TARGET:?set TARGET to a device id, canary or early}"
+
+ota-promote:
+	tools/ota.sh promote
+
+# Live device logs over the syslog sink (UDP 5514 on this machine).
+logs:
+	tools/logs.sh
+
 protocol-test:
 	python3 -m unittest discover -s tests/protocol -v
 
@@ -33,3 +45,7 @@ http-test:
 .PHONY: provisioning-test
 provisioning-test:
 	tools/test_provisioning.sh
+
+.PHONY: ota-test
+ota-test:
+	cc -std=c11 -Wall -Wextra -Werror -I firmware/main tests/ota/ota_policy_test.c -o "$${TMPDIR:-/tmp}/ota-policy-test" && "$${TMPDIR:-/tmp}/ota-policy-test"

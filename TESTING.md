@@ -41,5 +41,6 @@ No automated check flashes hardware. On an identified ReSpeaker/XIAO, verify:
   upstream acoustic concern until measured on this board.
 
 Keep the matching ELF/map for coredump analysis. A successful host/build check
-never counts as physical/acoustic acceptance. No OTA slots exist in the current
-factory+coredump partition table.
+never counts as physical/acoustic acceptance. OTA (two app slots, bootloader
+rollback) is covered by `make ota-test` for its pure rules; the download,
+confirmation and rollback paths need hardware (see [OTA](docs/OTA.md)).
